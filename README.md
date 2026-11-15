@@ -4,7 +4,7 @@ SimCity 2013 Tools includes SimCity Cleanup, a Windows command for changing the 
 
 ## SimCity Cleanup
 
-SimCity Cleanup hides Cities of Tomorrow and sponsored buildings from the build menu, disables the expansion's UI scripts, and skips the startup movie. The main menu shows the base-game logo and loading screens use base-game tips. Cleanup also fixes the clinic details and the water pumping station's pollution warning. The expansion's simulation remains installed. The tool builds the mods from your game files and supports the EA app version with Cities of Tomorrow installed.
+SimCity Cleanup hides Cities of Tomorrow and sponsored buildings from the build menu, disables the expansion's UI scripts, and skips the startup movie. The main menu shows the base-game logo and loading screens use base-game tips. Cleanup also fixes thought bubble seams, clinic details, and the water pumping station's pollution warning. The expansion's simulation remains installed. The tool builds the mods from your game files and supports the EA app version with Cities of Tomorrow installed.
 
 Download `simcity-2013-tools-windows-amd64.exe` from [Releases](https://github.com/Feverqwe/simcity-2013-tools/releases). The executable runs on 64-bit Windows and requires no additional runtime.
 

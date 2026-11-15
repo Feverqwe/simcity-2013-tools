@@ -15,6 +15,7 @@ Use [AGENTS.md](../AGENTS.md) to find the relevant code and guides. Historical o
 
 - IllustrationJaNai V3detail HAT-L was selected by inspecting portraits, small shadows and larger artwork. AoMR could add stair steps, and TextureDAT2 often traded fine detail for smoother outlines. Contrast and sharpness scores sometimes disagreed with visual inspection. An exploratory Go/ONNX port was dropped.
 - Green and red thought bubbles developed rectangular seams when their parts were independently upscaled. `547e7d6` restored stretch slices, `839697e` restored more window and button slices, and `817f320` excluded the remaining thought-bubble variants, overlays and tails. Check these changes before reintroducing assets. The quit dialog's missing center shadow had no confirmed asset-level diagnosis.
+- The “Нам нужна энергия!” screenshot shows one-pixel lines at the outer edges and the center joins of the original red bubble at 2×. Its source images agree at the joins. Bilinear sampling with wrap reproduced all four lines, including the outer colored pixels. Keep the repeating axes and extend the edge pixels on the other axes. The game screenshot and the offline model were compared at the same scale.
 - For quick visual checks, build one UI texture group with `build.py ui --match` and a separate output filename. Useful probes include the 4K zoning toolbar, advisor portraits and stretchable dialogs. Compare the original image and actual model output at the same UI scale. A larger interface can still be using low-resolution art.
 
 ## HD World
@@ -32,7 +33,7 @@ Use [AGENTS.md](../AGENTS.md) to find the relevant code and guides. Historical o
 
 | Scenario | How to check | Expected behavior |
 | --- | --- | --- |
-| Resident thought bubbles | Trigger wide green and red bubbles in the Windows game at the same UI scale as the original. | Bubbles stretch without rectangular seams. |
+| Resident thought bubbles | Sample the original and patched artwork at 2× across the fixed edges of all five moods and the disaster style. In the Windows game, compare short and long messages at the same UI scale. | Internal joins have continuous opacity, and no colored lines appear outside the outline. |
 | Stretchable UI | Open dialogs with stretchable frames or headers at different widths where possible. Compare with the original at the same UI scale. | Edges and backgrounds join without new gaps. |
 | Clinic information | Exercise both alternate clinic states with the original layouts and a simulated missing wellness van response. In the game, compare a normal clinic with clinics in other states. | The clinic shows its own status, patients, waiting room and ambulance information. |
 | Water pumping station | Exercise the warning below and above its pollution threshold. | Moderate contamination triggers the warning. |
