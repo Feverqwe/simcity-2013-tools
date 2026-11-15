@@ -9,6 +9,7 @@ Use [AGENTS.md](../AGENTS.md) to find the relevant code and guides. Historical o
 - The startup override advances past the movie through the game's intro handler. It worked with a normal EA app launch. The separate `-noUpdates` argument produced a black screen.
 - Installation and removal distinguish known generated mods from unrelated files with the same names. Preserve this distinction when changing compatibility handling.
 - Intermittent menu loading occurred before and after texture tests. EA logs did not establish an authentication cause. The in-game Single Player mode and EA app offline mode are separate controls. No forced-offline launch flag was verified. Reproduce via the normal EA app launch, then vary one setting or package set per test.
+- The clinic's two alternate graphic states inherit the hospital's detail rows, including its wellness van query. In an offline test with the original JavaScript and layouts, returning no data for that query left the treatment and waiting-room rows unfinished. Giving the alternate states the normal clinic's rows removed the hospital query and let the panel render. The native game's response in the reported city remains unverified.
 
 ## HD UI
 
@@ -33,6 +34,8 @@ Use [AGENTS.md](../AGENTS.md) to find the relevant code and guides. Historical o
 | --- | --- | --- |
 | Resident thought bubbles | Trigger wide green and red bubbles in the Windows game at the same UI scale as the original. | Bubbles stretch without rectangular seams. |
 | Stretchable UI | Open dialogs with stretchable frames or headers at different widths where possible. Compare with the original at the same UI scale. | Edges and backgrounds join without new gaps. |
+| Clinic information | Exercise both alternate clinic states with the original layouts and a simulated missing wellness van response. In the game, compare a normal clinic with clinics in other states. | The clinic shows its own status, patients, waiting room and ambulance information. |
+| Water pumping station | Exercise the warning below and above its pollution threshold. | Moderate contamination triggers the warning. |
 | World texture build | Build affected sets from original archive copies. Inspect decoded dimensions, resource IDs, original mip chains and face order where applicable. | Supported replacements are 2×, original mips remain readable, and independently installed sets do not overlap. |
 | Building facade palettes | Build `rw4` from clean archives and check the water tower and public library palette IDs against the resulting package. For visual comparison, inspect both buildings at the same camera position, zoom and time of day. | The game uses the original palettes and the other supported textures still receive HD replacements. |
 | Duplicate World IDs | Build `conflicts` and re-read affected resources in each patched archive. | Resource IDs and archive names are preserved, distinct variants remain distinct, and untouched variants retain their bytes. |

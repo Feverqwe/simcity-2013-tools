@@ -87,9 +87,14 @@ func build(dataDir string) (map[string][]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	buildingInfo, err := buildingInfoPackage(dataDir)
+	if err != nil {
+		return nil, err
+	}
 
 	return map[string][]byte{
 		startupMod:                        intro,
+		buildingInfoMod:                   buildingInfo,
 		"000_Codex_EP1_Menu_Test.package": writePackage(menu),
 		ep1BindingsMod:                    writePackage(resources{ep1LoaderID: unbound}),
 		sponsoredMod:                      writePackage(sponsored),
