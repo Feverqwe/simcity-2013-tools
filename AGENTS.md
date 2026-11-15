@@ -12,7 +12,9 @@ Agent handoff for SimCity 2013 Tools. Start with the navigation table and read o
 | HD UI, AI weights, or texture seams | [ui-hd/build.py](ui-hd/build.py), [ui-hd/ui-manifest.json](ui-hd/ui-manifest.json), [HD interface](#hd-interface) |
 | World texture formats, grouping, or archive precedence | [ui-hd/world.py](ui-hd/world.py), [HD world](#hd-world) |
 | Interrupted install or uninstall | [ui-hd/install-world.py](ui-hd/install-world.py), [Verification](#verification) |
+| Regression scenarios | [Regression catalog](docs/agent-memory.md#regression-catalog) |
 | Prior experiments, test evidence, and unfinished work | [Engineering memory](docs/agent-memory.md) |
+| Builds, temporary files, and runner cleanup | [Local files and builds](#local-files-and-builds) |
 | Releases and deliverables | [.github/workflows/release.yml](.github/workflows/release.yml), [Repository and releases](#repository-and-releases) |
 
 ## Repository and releases
@@ -39,13 +41,23 @@ Agent handoff for SimCity 2013 Tools. Start with the navigation table and read o
 
 ## Launch and visual debugging
 
+- Launch the interactive game only with explicit user authorization for the launch.
 - Test with the normal EA app launch. `-noUpdates` produced a black screen on the tested installation. The intro-skip package and the built-in Single Player mode are separate mechanisms.
 - Intermittent menu loading also occurred during testing. The available EA logs did not establish an authentication cause. When isolating a launch issue, keep the game mode and installed sets constant and change one variable per test.
 - Compare visual effects at the same camera position, zoom, and time of day. Flashing lights need comparison across their animation cycle. Close the game before changing packages. When disabling World completely, restore archives modified by the duplicate-ID set as well as removing the overlay sets.
 
 ## Verification
 
-- Go changes: run `go vet ./...` and check the relevant command or build. Python changes: check both CLI entry points and exercise the affected behavior. Run `git diff --check` before handing off.
+- Check the changed behavior and its direct consumers. Run the full set of relevant checks for changes to shared code or when requested. Use the [regression catalog](docs/agent-memory.md#regression-catalog) to select scenarios. Run `git diff --check` before handing off. For instruction-only changes, that is sufficient.
+- For Go changes, run `go vet ./...` and check the relevant command or build. For Python changes, exercise the affected CLI entry point and check both entry points when shared code changes.
+- Run platform-independent checks wherever the behavior can be reproduced. Use Windows for EA app startup, Windows-specific installer behavior, and in-game rendering. In the handoff, state which results came from archive checks, installer checks on a disposable game copy, and actual gameplay.
 - World changes: build from copies of clean game archives. Check dimensions, resource IDs, mip preservation, and that similarly keyed variants remain different in their respective archives. Test in-game effects on the Windows runner separately from structural checks.
 - Installer changes: exercise staged installation and removal. Interrupt between two archive replacements, then test both retry and rollback from the resulting mixed state. Verify restored originals with SHA-256 and confirm unrelated sets stay installed. Reject unfamiliar archive bytes without overwriting them.
-- Record new reproducible findings in the [engineering memory](docs/agent-memory.md) if they are likely to matter in later sessions. Keep temporary logs, screenshots, and machine-specific details in local scratch space.
+- For repeatable comparisons, keep the tested revision, any local changes, the commands used, and SHA-256 hashes of the relevant source archives and tested packages with the local report. Batch related runner checks and reuse passing results when their inputs and dependencies still match.
+- Record new reproducible findings in the [engineering memory](docs/agent-memory.md) if they are likely to matter in later sessions.
+
+## Local files and builds
+
+- Use the ignored `build/` directory in the current checkout for agent builds, reports, captures, and temporary files. Reuse the project's existing build directory on the runner. Give each scenario a stable output path and replace its previous results on reruns. Use fixed subdirectories when configurations must coexist, such as stock and HD. Preserve earlier results when needed for comparison, review, or diagnosis.
+- Keep writable outputs separate per checkout and reuse shared read-only inputs and caches. Keep game assets, profiles, and machine-specific diagnostics in ignored storage. Lock a shared build path during concurrent work and use unique names for temporary transfers to avoid collisions.
+- After checks, remove task-owned temporary transfers, unpacked fixtures, and duplicate results locally and on the runner. Confirm ownership, locks, and references before cleanup. Keep active runs, caches, baseline inputs, and any build files needed for installation or rollback.

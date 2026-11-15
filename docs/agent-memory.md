@@ -47,6 +47,15 @@ The final build count was 5,030 **resources**. Inventory rows, unique PNGs, text
 - The user confirmed play with the early World sets, tested the red lights with World disabled, and asked to re-enable it. The lights were not established as a texture regression. After the final cube and duplicate-ID changes, intermittent menu loading was still discussed and the user chose to keep the build. No repeatable authentication cause or isolated final-set failure was established.
 - For future comparisons, disable only the suspect set first. A complete comparison with vanilla World also requires restoring modified stock archives. Keep the HD UI state consistent between screenshots.
 
+## Regression catalog
+
+| Scenario | How to check | Expected behavior |
+| --- | --- | --- |
+| Resident thought bubbles | Trigger wide green and red bubbles in the Windows game and compare with the original UI at the same scale. | The bubble stretches without rectangular seams between its parts. |
+| Stretchable dialogs | Open dialogs with stretchable frames or headers and compare against the original UI at the same scale. Check different widths where the game allows them. | Edges and backgrounds join without new visible gaps or seams. |
+| Duplicate World resource IDs | Build the `conflicts` set from clean archive copies. Re-read the patched archives and check the affected IDs in each archive. | Each patched resource keeps its original ID and archive. Distinct variants remain distinct and untouched variants retain their original bytes. |
+| Interrupted World installation | On a disposable game copy, install an unrelated set, interrupt `conflicts` installation between archive replacements, then exercise retry and rollback from separate copies of the interrupted state. | Retry completes installation. Rollback restores the original archive hashes. Both paths preserve the unrelated set. |
+
 ## Regression checks and outstanding work
 
 - `v1.3.0` shipped the staged builder. Review reproduced a broken mixed install after interruption and after an EA repair restored only some archives. `d26bbe0` and `v1.3.1` fixed recovery. Tests covered resume, rollback, repeated commands, and refusal to overwrite unknown archive versions.
