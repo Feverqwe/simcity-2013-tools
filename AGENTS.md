@@ -10,6 +10,7 @@ Agent guide for SimCity 2013 Tools. Public usage lives in [README.md](README.md)
 | HD UI, model weights or texture seams | [build.py](ui-hd/build.py), [UI manifest](ui-hd/ui-manifest.json), [HD UI findings](docs/agent-memory.md#hd-ui) |
 | World texture formats or archive precedence | [world.py](ui-hd/world.py), [HD World findings](docs/agent-memory.md#hd-world) |
 | Interrupted World install or uninstall | [install-world.py](ui-hd/install-world.py), [regression catalog](docs/agent-memory.md#regression-catalog) |
+| Run archive and HD builder checks in WSL | [SimCity 2013 WSL skill](skills/simcity-2013-wsl/SKILL.md) |
 | Releases | [release workflow](.github/workflows/release.yml) |
 
 ## Repository and releases

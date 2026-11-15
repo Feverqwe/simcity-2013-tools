@@ -123,6 +123,10 @@ def encode_pixels(image, fmt):
 
 
 def eligible(fmt, w, h, mips):
+    # Building shaders sample these BGRA8 palettes as a fixed grid of 2×2
+    # texels per color entry. Resampling can mix in colors from adjacent entries.
+    if (fmt, w, h, mips) == (21, 512, 16, 1):
+        return False
     return fmt in FORMATS and 4 < min(w, h) <= max(w, h) <= 8192 and 1 <= mips <= max(w, h).bit_length()
 
 
