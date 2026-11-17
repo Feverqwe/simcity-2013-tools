@@ -24,7 +24,7 @@ def check_hash(path, expected):
         raise ValueError(f"Unexpected or missing file: {path}")
 
 
-def update(mode, game, build, sets):
+def update(mode, game, build, sets, *, validate_only=False):
     data = game.resolve() / "SimCityData"
     build = build.resolve()
     if not data.is_dir() or build.is_relative_to(data.parent):
@@ -76,6 +76,8 @@ def update(mode, game, build, sets):
         elif mode == "install":
             check_hash(build / name, digest)
             overlays[name] = digest
+    if validate_only:
+        return
     ensure_closed()
     with TemporaryDirectory(dir=data, prefix=".world-install-") as scratch:
         temporary = Path(scratch)
@@ -142,9 +144,10 @@ def main():
     parser.add_argument("--game", required=True, type=Path)
     parser.add_argument("--build", required=True, type=Path)
     parser.add_argument("--sets", nargs="+", choices=SETS, help="Sets to change (default: all in the build)")
+    parser.add_argument("--validate", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     try:
-        update(args.mode, args.game, args.build, args.sets)
+        update(args.mode, args.game, args.build, args.sets, validate_only=args.validate)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"{error}\n")
 

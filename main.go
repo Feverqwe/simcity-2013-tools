@@ -6,11 +6,10 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"sort"
 )
 
@@ -106,21 +105,6 @@ func build(dataDir string) (map[string][]byte, error) {
 	}, nil
 }
 
-func requireClosed() error {
-	if runtime.GOOS != "windows" {
-		return nil
-	}
-	tasklist := filepath.Join(os.Getenv("SystemRoot"), "System32", "tasklist.exe")
-	output, err := exec.Command(tasklist, "/FI", "IMAGENAME eq SimCity.exe", "/FO", "CSV", "/NH").Output()
-	if err != nil {
-		return fmt.Errorf("check whether SimCity is running: %w", err)
-	}
-	if bytes.Contains(bytes.ToLower(output), []byte(`"simcity.exe"`)) {
-		return fmt.Errorf("close SimCity before changing mods")
-	}
-	return nil
-}
-
 type change struct {
 	path, staged string
 	original     []byte
@@ -133,10 +117,7 @@ const legacyLogoHash = "37cc97ee766ade2d1690a855045977893275e5e60f2fbf0995ea8f17
 const sponsoredMod = "000_Codex_Sponsored_Buildings.package"
 const legacySponsoredHash = "b8371e6c0cd36568328975bebbbb78090998ba03ac0dd7b5b63f62ef76307cda"
 
-func apply(dataDir string, packages map[string][]byte, remove bool) error {
-	if err := requireClosed(); err != nil {
-		return err
-	}
+func planChanges(dataDir string, packages map[string][]byte, remove bool) ([]change, error) {
 	var changes []change
 	for _, name := range sortedNames(packages) {
 		path := filepath.Join(dataDir, name)
@@ -147,7 +128,7 @@ func apply(dataDir string, packages map[string][]byte, remove bool) error {
 			legacy := (name == sponsoredMod && hash == legacySponsoredHash) ||
 				(name == startupMod && (hash == legacyStartupHash || hash == legacyLogoHash))
 			if !legacy && !bytes.Equal(content, packages[name]) {
-				return fmt.Errorf("existing file differs from this mod: %s", path)
+				return nil, fmt.Errorf("existing file differs from this mod: %s", path)
 			}
 			if remove || legacy {
 				changes = append(changes, change{path: path, original: content, remove: true})
@@ -160,7 +141,7 @@ func apply(dataDir string, packages map[string][]byte, remove bool) error {
 				changes = append(changes, change{path: path})
 			}
 		default:
-			return err
+			return nil, err
 		}
 	}
 	for _, legacy := range []struct{ name, hash string }{
@@ -171,14 +152,34 @@ func apply(dataDir string, packages map[string][]byte, remove bool) error {
 		path := filepath.Join(dataDir, legacy.name)
 		old, err := os.ReadFile(path)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
+			return nil, err
 		}
 		if err == nil && fmt.Sprintf("%x", sha256.Sum256(old)) == legacy.hash {
 			changes = append(changes, change{path: path, original: old, remove: true})
 		}
 	}
+	return changes, nil
+}
+
+func apply(dataDir string, packages map[string][]byte, remove bool, output io.Writer) error {
+	if err := requireClosed(); err != nil {
+		return err
+	}
+	unlock, err := lockGame(dataDir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return applyCleanup(dataDir, packages, remove, output)
+}
+
+func applyCleanup(dataDir string, packages map[string][]byte, remove bool, output io.Writer) error {
+	changes, err := planChanges(dataDir, packages, remove)
+	if err != nil {
+		return err
+	}
 	if len(changes) == 0 {
-		fmt.Println("No changes needed.")
+		fmt.Fprintln(output, "No changes needed.")
 		return nil
 	}
 	stage, err := os.MkdirTemp(dataDir, ".simcity-cleanup-")
@@ -222,7 +223,7 @@ func apply(dataDir string, packages map[string][]byte, remove bool) error {
 		if item.remove {
 			action = "Removed"
 		}
-		fmt.Printf("%s %s\n", action, filepath.Base(item.path))
+		fmt.Fprintf(output, "%s %s\n", action, filepath.Base(item.path))
 	}
 	return nil
 }
@@ -270,6 +271,9 @@ func sortedNames(packages map[string][]byte) []string {
 }
 
 func run(args []string) error {
+	if len(args) > 0 && args[0] == "setup" {
+		return runSetup(args[1:])
+	}
 	flags := flag.NewFlagSet("simcity-2013-tools", flag.ContinueOnError)
 	check := flags.Bool("check", false, "build in memory and print checksums")
 	remove := flags.Bool("remove", false, "remove matching generated mods")
@@ -310,7 +314,7 @@ func run(args []string) error {
 		}
 		return nil
 	}
-	return apply(dataDir, packages, *remove)
+	return apply(dataDir, packages, *remove, os.Stdout)
 }
 
 func main() {

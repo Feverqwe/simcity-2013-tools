@@ -1,14 +1,22 @@
 # SimCity 2013 Tools
 
-SimCity 2013 Tools includes SimCity Cleanup, a Windows command for changing the UI scale, and an optional HD texture builder for the interface and 3D world.
+SimCity 2013 Tools includes a Windows setup for SimCity Cleanup and optional UHD interface and world textures. It also includes a command for changing the UI scale.
+
+## Windows setup
+
+Close SimCity, download `SimCity2013-Setup.exe` from [Releases](https://github.com/Feverqwe/simcity-2013-tools/releases), and open it. Setup detects a registered EA app installation. If needed, select the game folder containing `SimCityData` under **Advanced options**.
+
+Choose the components and select **Install**. The UHD options build 2× textures from your game files. Setup downloads the tools and model as needed and keeps the texture cache next to the EXE by default. The first World build can take several hours. Under **Advanced options**, you can choose a different cache or supply completed UI and World builds.
+
+To reuse upscaled textures on another PC, select **More actions → Export textures**, choose the texture groups and save a ZIP. In the other copy of Setup, select **More actions → Import textures** before installing UHD. Setup adds missing images to the selected cache and uses your local game files to build the mod packages.
+
+Reopen setup to change the selection and choose **Apply changes**. To remove a World mod installed separately, select the matching completed World build under **Advanced options** so setup can verify the files and restore the original archives.
 
 ## SimCity Cleanup
 
 SimCity Cleanup hides Cities of Tomorrow and sponsored buildings from the build menu, disables the expansion's UI scripts, and skips the startup movie. The main menu shows the base-game logo and loading screens use base-game tips. Cleanup also fixes thought bubble seams, clinic details, and the water pumping station's pollution warning. The expansion's simulation remains installed. The tool builds the mods from your game files and supports the EA app version with Cities of Tomorrow installed.
 
-Download `simcity-2013-tools-windows-amd64.exe` from [Releases](https://github.com/Feverqwe/simcity-2013-tools/releases). The executable runs on 64-bit Windows and requires no additional runtime.
-
-Close SimCity, open PowerShell in the folder containing the download, and run the command with your game's installation path.
+For command-line use, download `simcity-2013-tools-windows-amd64.exe`. Open PowerShell in the folder containing the download, and run the command with your game's installation path.
 
 ```powershell
 .\simcity-2013-tools-windows-amd64.exe 'D:\EA\SimCity'
@@ -44,3 +52,5 @@ The optional builder generates separate 2× UI and 3D world mods from your insta
 ## Build the executable from source
 
 Install Go and run `go build .` from the repository root.
+
+See the [Windows setup build guide](installer/README.md) to build the graphical installer.

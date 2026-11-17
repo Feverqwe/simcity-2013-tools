@@ -7,9 +7,11 @@ import json
 from pathlib import Path
 from shutil import copyfile
 from struct import error as StructError, iter_unpack, pack, pack_into, unpack_from
-from tempfile import NamedTemporaryFile, TemporaryDirectory
+from tempfile import TemporaryDirectory
 
 from PIL import Image
+
+from texture_cache import TextureCache, save_image
 
 RW4, RASTER = 0x2F4E681B, 0x2F4E681C
 TEXTURE, BLOB = 0x20003, 0x10030
@@ -202,44 +204,29 @@ def upgrade_rw4(raw, source, render, stats):
     return updated
 
 
-def renderer(args, load_model, upscale):
-    cache = args.cache.resolve() / CACHE_VERSION
-    if cache.is_relative_to(args.game.resolve()):
+def renderer(args):
+    root = args.cache.resolve()
+    if root.is_relative_to(args.game.resolve()):
         raise ValueError("Put the cache outside the game directory")
-    cache.mkdir(parents=True, exist_ok=True)
-    model = None
+    textures = TextureCache(root, args.weights, args.device, cached_only=args.cached_only)
 
     def render(fmt, w, h, payload, raster):
-        nonlocal model
         key = sha256(pack("<III?", fmt, w, h, raster) + payload).hexdigest()
-        path = cache / f"{key}.png"
+        cache = root / "world" / CACHE_VERSION / f"{key}.png"
+        legacy = root / CACHE_VERSION / cache.name
+        cached = cache if cache.is_file() else legacy
         size = 2*w, 2*h
         mode = "L" if fmt == 50 else "RGBA"
-        if path.is_file():
-            with Image.open(path) as cached:
-                if cached.size != size or cached.mode != mode:
-                    raise ValueError(f"Invalid cached image. Remove it and retry: {path}")
-                return cached.copy()
-        if model is None:
-            import torch
-
-            device = args.device if args.device != "auto" else "cuda" if torch.cuda.is_available() else "cpu"
-            if device == "cuda" and not torch.cuda.is_available():
-                raise ValueError("CUDA unavailable. Install a CUDA build of PyTorch or use --device cpu.")
-            torch.set_num_threads(min(torch.get_num_threads(), 4))
-            print(f"Loading IllustrationJaNai HAT-L on {device}", flush=True)
-            model = load_model(args.weights, device)
+        if cached.is_file():
+            with Image.open(cached) as image:
+                if image.size != size or image.mode != mode:
+                    raise ValueError(f"Invalid cached image. Remove it and retry: {cached}")
+                return image.copy()
         source = decode_pixels(fmt, w, h, payload).convert("RGBA")
         sampler = Image.Resampling.NEAREST if raster else Image.Resampling.BILINEAR
         alpha = source.getchannel("A").resize(size, sampler)
-        image = upscale(model, source, size, alpha).convert(mode)
-        with NamedTemporaryFile(dir=cache, suffix=".tmp", delete=False) as file:
-            temporary = Path(file.name)
-        try:
-            image.save(temporary, "PNG", compress_level=1)
-            temporary.replace(path)
-        finally:
-            temporary.unlink(missing_ok=True)
+        image = textures.render(source, size, alpha).convert(mode)
+        save_image(cache, image, "PNG", compress_level=1)
         return image
 
     return render
@@ -296,7 +283,7 @@ def rw4_set(raw, sections):
     return "rw4"
 
 
-def build_world(args, extract, package_index, load_model, upscale):
+def build_world(args, extract, package_index, progress):
     game = args.game.resolve()
     data = game / "SimCityData"
     output = (args.output or Path("world-hd")).resolve()
@@ -332,7 +319,27 @@ def build_world(args, extract, package_index, load_model, upscale):
         if records:
             decals.update(decal_instances(package, records, extract))
 
-    render = renderer(args, load_model, upscale)
+    candidates = {}
+    for package, resources in slots.items():
+        records = []
+        for key in resources:
+            kind, group, _, instance = key
+            if locations[key] > 1:
+                name = "conflicts"
+            elif kind == RASTER:
+                name = "decals" if instance in decals else "raster"
+            elif selected & {"rw4", "l8", "cubemaps"}:
+                name = None
+            else:
+                continue
+            if name is None or name in selected:
+                records.append(dict(kind=kind, group=group, instance=instance, set_name=name))
+        candidates[package] = records
+    total = sum(map(len, candidates.values()))
+    processed = 0
+    progress(processed, total)
+
+    render = renderer(args)
     stats = Counter()
     set_counts = Counter()
     entries = {name: [] for name in OVERLAYS if name in selected}
@@ -349,50 +356,36 @@ def build_world(args, extract, package_index, load_model, upscale):
                 print(f"Processing {package.name}", flush=True)
                 original_hash = None
                 patched_path = staged / package.name
-                records = []
-                for key in slots[package]:
-                    kind, group, _, instance = key
-                    if locations[key] > 1:
-                        name = "conflicts"
-                    elif kind == RASTER:
-                        name = "decals" if instance in decals else "raster"
-                    elif selected & {"rw4", "l8", "cubemaps"}:
-                        name = None
-                    else:
-                        continue
-                    if name is None or name in selected:
-                        records.append(dict(kind=kind, group=group, instance=instance, set_name=name))
                 with ExitStack() as archive:
-                    for row, raw in extract(package, records):
+                    for row, raw in extract(package, candidates[package]):
                         kind, group, instance = row["kind"], row["group"], row["instance"]
                         key = kind, group, 0, instance
                         try:
                             sections = list(textures(RW4, raw)) if kind == RW4 else None
                             name = row["set_name"] or rw4_set(raw, sections)
-                            if name not in selected:
-                                continue
-                            upgraded = upgrade_rw4(raw, sections, render, stats) if kind == RW4 else upgrade_raster(raw, render, stats)
+                            upgraded = None
+                            if name in selected:
+                                upgraded = upgrade_rw4(raw, sections, render, stats) if kind == RW4 else upgrade_raster(raw, render, stats)
                         except StructError as error:
                             raise ValueError(f"Invalid texture {instance:08x} in {package.name}") from error
-                        if upgraded is None:
-                            continue
-                        if name != "conflicts":
-                            entries[name].append((kind, group, instance, *write_resource(overlays[name], upgraded)))
-                        else:
-                            if original_hash is None:
-                                original_hash = checksum(package)
-                                copyfile(package, patched_path)
-                                if checksum(patched_path) != original_hash:
-                                    raise ValueError(f"Source changed while copying: {package.name}")
-                                patched = archive.enter_context(patched_path.open("r+b"))
-                            patched.seek(0, 2)
-                            end = write_resource(patched, upgraded)
-                            patched.seek(slots[package][key])
-                            patched.write(pack("<IIIh", *end, 0))
-                        stats["updated resources"] += 1
-                        set_counts[name] += 1
-                        if stats["updated resources"] % 100 == 0:
-                            print(f'{stats["updated resources"]} resources', flush=True)
+                        if upgraded is not None:
+                            if name != "conflicts":
+                                entries[name].append((kind, group, instance, *write_resource(overlays[name], upgraded)))
+                            else:
+                                if original_hash is None:
+                                    original_hash = checksum(package)
+                                    copyfile(package, patched_path)
+                                    if checksum(patched_path) != original_hash:
+                                        raise ValueError(f"Source changed while copying: {package.name}")
+                                    patched = archive.enter_context(patched_path.open("r+b"))
+                                patched.seek(0, 2)
+                                end = write_resource(patched, upgraded)
+                                patched.seek(slots[package][key])
+                                patched.write(pack("<IIIh", *end, 0))
+                            stats["updated resources"] += 1
+                            set_counts[name] += 1
+                        processed += 1
+                        progress(processed, total)
                 if original_hash is not None:
                     manifest["archives"][package.name] = {"original": original_hash, "patched": checksum(patched_path)}
             for name, resources in entries.items():

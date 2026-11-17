@@ -20,6 +20,11 @@ For a different CUDA build, use the Windows/Pip command from the [PyTorch instal
 
 Download [IllustrationJaNai_V3detail.zip](https://github.com/the-database/MangaJaNai/releases/download/3.0.0/IllustrationJaNai_V3detail.zip) into the builder folder. Keep it as a ZIP file.
 
+Use the same `--cache` directory for UI and World builds to reuse model output
+when the input image matches. Each build keeps its prepared textures separate.
+Keep the cache outside the game and build output directories. Use `--weights`
+if you keep the model ZIP in a different folder.
+
 Set the game path to the directory containing `SimCityData`.
 
 ```powershell

@@ -9,7 +9,50 @@ permissions:
   contents: write
 
 jobs:
+  installer:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Prepare Qt and MinGW
+        run: ./installer/ci-qt.ps1 -Destination (Join-Path $env:RUNNER_TEMP 'qt-kit')
+      - name: Build the backend and portable setup
+        env:
+          CGO_ENABLED: '0'
+          GOOS: windows
+          GOARCH: amd64
+        run: |
+          $qt = Join-Path $env:RUNNER_TEMP 'qt-kit'
+          $env:Path = "$(Join-Path $qt 'bin');$(Join-Path $qt 'Tools/mingw1310_64/bin');$env:Path"
+          $backend = Join-Path $env:RUNNER_TEMP 'app.exe'
+          go build -trimpath -o $backend .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Push-Location installer
+          try {
+            go vet ./...
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally { Pop-Location }
+          ./installer/package.ps1 -QtRoot $qt -Backend $backend -Output build/release/SimCity2013-Setup.exe
+          $runtime = Join-Path $env:RUNNER_TEMP "setup-$([Guid]::NewGuid())"
+          $extract = Start-Process -FilePath build/release/SimCity2013-Setup.exe -Wait -PassThru -ArgumentList @('--extract-to', ('"{0}"' -f $runtime))
+          if ($extract.ExitCode -ne 0 -or
+              (Get-FileHash (Join-Path $runtime 'app.exe')).Hash -cne (Get-FileHash $backend).Hash) {
+            throw 'Setup does not contain the built backend.'
+          }
+          Remove-Item -LiteralPath $runtime -Recurse
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: build/release/SimCity2013-Setup.exe
+          if-no-files-found: error
+
   release:
+    needs: installer
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -27,8 +70,11 @@ jobs:
         run: go build -trimpath -o simcity-2013-tools-windows-amd64.exe .
       - name: Package UI texture builder source
         run: git archive --format=zip --output simcity-ui-hd-builder.zip HEAD ui-hd
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-installer
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
-        run: gh release create "$RELEASE_TAG" --verify-tag --generate-notes simcity-2013-tools-windows-amd64.exe simcity-ui-hd-builder.zip
+        run: gh release create "$RELEASE_TAG" --verify-tag --generate-notes SimCity2013-Setup.exe simcity-2013-tools-windows-amd64.exe simcity-ui-hd-builder.zip

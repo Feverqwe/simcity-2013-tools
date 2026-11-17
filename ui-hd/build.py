@@ -1,21 +1,31 @@
 import argparse
 from collections import defaultdict
-from hashlib import file_digest, sha256
+from hashlib import sha256
 from io import BytesIO
 import json
 from pathlib import Path
 from struct import pack, pack_into, unpack
 from tempfile import NamedTemporaryFile
-from zipfile import ZipFile
+from time import monotonic
 
 from PIL import Image, ImageChops
 
 from refpack import refpack
+from texture_cache import InferenceRequired, TextureCache, save_image
 from world import SETS
 
-ARCHIVE_SHA256 = "27749962bc934779f867730cdb10617e3d7475313f920a7a966c56b75dbdbeda"
-MODEL_FILE = "4x_IllustrationJaNai_V3detail_HAT_L_28k_bf16.safetensors"
 PACKAGE_NAME = "000_Codex_UI_IllustrationJaNai.package"
+
+
+class ResourceProgress:
+    def __init__(self):
+        self.last_update = 0
+
+    def __call__(self, done, total):
+        now = monotonic()
+        if total and (done <= 1 or done == total or now - self.last_update >= 0.25):
+            print(f"{done}/{total} resources", flush=True)
+            self.last_update = now
 
 
 def package_index(stream, package):
@@ -62,55 +72,7 @@ def extract(package, records=None, kinds=()):
             yield row, raw
 
 
-def model_image(model, tensor, size, *, block=256, pad=32):
-    import torch
-
-    _, _, height, width = tensor.shape
-    scale = model.scale
-    output = torch.empty((3, height * scale, width * scale), dtype=torch.uint8, device="cpu")
-    with torch.inference_mode():
-        for y in range(0, height, block):
-            for x in range(0, width, block):
-                right, bottom = min(x + block, width), min(y + block, height)
-                left0, top0 = max(0, x - pad), max(0, y - pad)
-                patch = tensor[:, :, top0:min(bottom+pad, height), left0:min(right+pad, width)]
-                result = model(patch.contiguous().to(model.device))[0]
-                dx, dy = (x-left0)*scale, (y-top0)*scale
-                result = result[:, dy:dy+(bottom-y)*scale, dx:dx+(right-x)*scale]
-                output[:, y*scale:bottom*scale, x*scale:right*scale] = result.clamp(0, 1).mul(255).round().byte().cpu()
-    raw = output.permute(1, 2, 0).contiguous().numpy().tobytes()
-    image = Image.frombytes("RGB", (width*scale, height*scale), raw)
-    return image if image.size == size else image.resize(size, Image.Resampling.LANCZOS)
-
-
-def load_model(archive_path, device):
-    from safetensors.torch import load
-    from spandrel import ModelLoader
-    import torch
-
-    with archive_path.open("rb") as archive_file:
-        if file_digest(archive_file, "sha256").hexdigest() != ARCHIVE_SHA256:
-            raise ValueError(f"Unexpected model archive checksum: {archive_path}")
-    with ZipFile(archive_path) as archive:
-        weights = load(archive.read(MODEL_FILE))
-    model = ModelLoader(device="cpu").load_from_state_dict(weights).eval()
-    return model.to(device=device, dtype=torch.float32)
-
-
-def upscale(model, source, size, alpha):
-    import torch
-
-    rgb = source.convert("RGB")
-    tensor = torch.frombuffer(bytearray(rgb.tobytes()), dtype=torch.uint8)
-    tensor = tensor.reshape(source.height, source.width, 3).permute(2, 0, 1).unsqueeze(0).float() / 255
-    result = model_image(model, tensor, size, block=96, pad=16)
-    result.putalpha(alpha)
-    return result
-
-
 def build(args):
-    import torch
-
     data_dir = args.game / "SimCityData"
     if not data_dir.is_dir():
         raise ValueError(f"Point --game at the installation folder containing SimCityData: {args.game}")
@@ -131,13 +93,7 @@ def build(args):
         ids.add(key)
         groups[row["package"]].append(row)
 
-    device = args.device
-    if device == "auto":
-        device = "cuda" if torch.cuda.is_available() else "cpu"
-    if device == "cuda" and not torch.cuda.is_available():
-        raise ValueError("CUDA unavailable. Install a CUDA build of PyTorch or use --device cpu.")
-    torch.set_num_threads(min(torch.get_num_threads(), 4))
-    model = None
+    textures = TextureCache(args.cache, args.weights, args.device, cached_only=args.cached_only)
     count = len(ids)
     index_size = 8 + 28 * count
     header = bytearray(96)
@@ -150,6 +106,8 @@ def build(args):
         raise ValueError("Build the package outside the game directory, then install it after closing the game.")
     destination.parent.mkdir(parents=True, exist_ok=True)
     index = []
+    progress = ResourceProgress()
+    progress(0, count)
     with NamedTemporaryFile(dir=destination.parent, suffix=".tmp", delete=False) as output:
         temporary = Path(output.name)
     try:
@@ -163,25 +121,18 @@ def build(args):
                         source = original.convert("RGBA")
                     size = source.width * 2, source.height * 2
                     alpha = source.getchannel("A").resize(size, Image.Resampling.LANCZOS)
-                    cache = args.cache / sha256(raw).hexdigest()[:24] / "illustration.webp"
-                    if cache.is_file():
-                        with Image.open(cache) as image:
+                    digest = sha256(raw).hexdigest()
+                    cache = args.cache / "InterfaceTextures" / f"{digest}.webp"
+                    legacy = args.cache / digest[:24] / "illustration.webp"
+                    cached = cache if cache.is_file() else legacy
+                    if cached.is_file():
+                        with Image.open(cached) as image:
                             result = image.convert("RGBA")
                         if result.size != size or ImageChops.difference(result.getchannel("A"), alpha).getbbox():
-                            raise ValueError(f"Invalid cached texture. Delete this file and retry: {cache}")
+                            raise ValueError(f"Invalid cached texture. Delete this file and retry: {cached}")
                     else:
-                        if model is None:
-                            print(f"Loading IllustrationJaNai HAT-L on {device}", flush=True)
-                            model = load_model(args.weights, device)
-                        result = upscale(model, source, size, alpha)
-                        cache.parent.mkdir(parents=True, exist_ok=True)
-                        with NamedTemporaryFile(dir=cache.parent, suffix=".tmp", delete=False) as file:
-                            staged_cache = Path(file.name)
-                        try:
-                            result.save(staged_cache, format="WEBP", lossless=True, method=1)
-                            staged_cache.replace(cache)
-                        finally:
-                            staged_cache.unlink(missing_ok=True)
+                        result = textures.render(source, size, alpha)
+                        save_image(cache, result, "WEBP", lossless=True, method=1)
 
                     encoded = BytesIO()
                     if key[0] == 0x2F7D0004:
@@ -193,8 +144,7 @@ def build(args):
                     data = encoded.getbuffer()
                     index.append((*key, output.tell(), len(data) | 0x80000000, len(data), 0))
                     output.write(data)
-                    if len(index) % 100 == 0:
-                        print(f"{len(index)}/{count} resources", flush=True)
+                    progress(len(index), count)
             if len(index) != count:
                 raise ValueError(f"Expected {count} resources, received {len(index)}")
             output.seek(len(header))
@@ -214,6 +164,7 @@ def main():
     parser.add_argument("--weights", type=Path, default=Path("IllustrationJaNai_V3detail.zip"))
     parser.add_argument("--device", choices=("auto", "cuda", "cpu"), default="auto")
     parser.add_argument("--cache", type=Path, default=Path(".illustration-cache"))
+    parser.add_argument("--cached-only", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--output", type=Path, help="UI package file or world output directory")
     parser.add_argument("--match", help="build a test package for filenames containing this text")
     parser.add_argument("--sets", nargs="+", choices=SETS, help="World sets to build (default: all)")
@@ -224,7 +175,9 @@ def main():
         from world import build_world
 
         try:
-            build_world(args, extract, package_index, load_model, upscale)
+            build_world(args, extract, package_index, ResourceProgress())
+        except InferenceRequired:
+            parser.exit(3)
         except (OSError, ValueError, RuntimeError) as error:
             parser.exit(1, f"World build failed: {error}\n")
         return
@@ -235,6 +188,8 @@ def main():
         parser.error("--match requires a separate --output filename")
     try:
         build(args)
+    except InferenceRequired:
+        parser.exit(3)
     except (OSError, ValueError, RuntimeError) as error:
         parser.exit(1, f"Build failed: {error}\n")
 

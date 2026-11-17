@@ -5,6 +5,7 @@ Agent guide for SimCity 2013 Tools. Public usage lives in [README.md](README.md)
 | Task | Start here |
 | --- | --- |
 | Cleanup, package generation, install or rollback | [main.go](main.go), [dbpf.go](dbpf.go) |
+| Graphical setup and portable Windows packaging | [installer build guide](installer/README.md) |
 | Intro, black screen or menu loading | [intro.go](intro.go), [launch history](docs/agent-memory.md#cleanup-and-launch) |
 | 4K interface scale | [preferences.go](preferences.go) |
 | HD UI, model weights or texture seams | [build.py](ui-hd/build.py), [UI manifest](ui-hd/ui-manifest.json), [HD UI findings](docs/agent-memory.md#hd-ui) |

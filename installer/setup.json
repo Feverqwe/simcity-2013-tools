@@ -1,0 +1,82 @@
+{
+  "product": "SimCity 2013 Tools",
+  "projectUrl": "https://github.com/Feverqwe/simcity-2013-tools",
+  "projectLinkText": "GitHub",
+  "textureArchives": true,
+  "textureArchiveName": "SimCity2013-Textures.zip",
+  "textureExportSelection": true,
+  "reconfigure": true,
+  "allowPause": true,
+  "pausingText": "Pausing after the current safe step…",
+  "removePrompt": "Remove the installed SimCity 2013 components? The texture cache will be kept.",
+  "readyText": "Choose the components to install. Close SimCity before continuing.",
+  "installedText": "Review your installed components and apply changes.",
+  "paths": [
+    {
+      "id": "game",
+      "label": "Game folder",
+      "browse": "Select the SimCity installation folder",
+      "inspectOnChange": true,
+      "prompt": "Choose the SimCity installation folder that contains SimCityData.",
+      "required": true
+    },
+    {
+      "id": "cache",
+      "label": "Texture cache",
+      "browse": "Select the texture cache",
+      "default": "${SETUP_EXE_DIR}/SimCity2013Cache"
+    },
+    {
+      "id": "ui-build",
+      "label": "Prepared UI folder",
+      "browse": "Select a folder with the completed UHD interface package"
+    },
+    {
+      "id": "world-build",
+      "label": "Prepared World folder",
+      "browse": "Select a completed World build with install.json"
+    }
+  ],
+  "backendArgs": [
+    "setup"
+  ],
+  "options": [
+    {
+      "id": "cleanup",
+      "label": "SimCity Cleanup",
+      "default": true
+    },
+    {
+      "id": "ui",
+      "label": "UHD interface textures (2×)",
+      "default": true
+    },
+    {
+      "id": "world",
+      "label": "UHD world textures (2×)",
+      "default": true
+    },
+    {
+      "id": "device",
+      "label": "Upscaling device",
+      "default": "auto",
+      "values": [
+        {
+          "value": "auto",
+          "label": "Automatic"
+        },
+        {
+          "value": "cuda",
+          "label": "NVIDIA CUDA"
+        },
+        {
+          "value": "cpu",
+          "label": "CPU"
+        }
+      ]
+    }
+  ],
+  "showOptions": true,
+  "interactive": true,
+  "pausedText": "Setup paused. Resume to reuse the prepared textures."
+}
