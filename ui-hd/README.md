@@ -1,6 +1,6 @@
 # SimCity (2013) HD texture builder
 
-Build separate UI and 3D world texture mods from your own SimCity installation. Both use IllustrationJaNai V3detail HAT-L and produce 2× textures. Download the model weights separately.
+Build and install separate 2× UI and 3D world texture mods from your own SimCity installation. The manual builder uses the IllustrationJaNai V3detail HAT-L model.
 
 ## Set up on Windows
 
@@ -20,10 +20,9 @@ For a different CUDA build, use the Windows/Pip command from the [PyTorch instal
 
 Download [IllustrationJaNai_V3detail.zip](https://github.com/the-database/MangaJaNai/releases/download/3.0.0/IllustrationJaNai_V3detail.zip) into the builder folder. Keep it as a ZIP file.
 
-Use the same `--cache` directory for UI and World builds to reuse model output
-when the input image matches. Each build keeps its prepared textures separate.
-Keep the cache outside the game and build output directories. Use `--weights`
-if you keep the model ZIP in a different folder.
+Use the same `--cache` directory for UI and World builds to reuse generated
+textures where possible. Keep the cache outside the game and build output
+directories. Use `--weights` if you keep the model ZIP in a different folder.
 
 Set the game path to the directory containing `SimCityData`.
 
@@ -37,9 +36,9 @@ $game = 'D:\EA\SimCity'
 & $python .\build.py ui --game $game --device cuda
 ```
 
-Wait for the `Built ... overrides` message. If interrupted, rerun the same command from the same folder to reuse generated textures.
+If interrupted, rerun the same command with the same cache to reuse generated textures.
 
-For a quick test, build a preview with a separate filename.
+For a quick test, build a preview with a separate filename. Remove the preview before installing the full package.
 
 ```powershell
 & $python .\build.py ui --game $game --device cuda --match Advisor_Male_Roads.png --output IllustrationJaNai-preview.package
@@ -55,13 +54,13 @@ $target = Join-Path (Join-Path $game 'SimCityData') $mod
 [System.IO.File]::Copy((Join-Path (Get-Location).Path $mod), $target, $false)
 ```
 
-Launch SimCity normally. To uninstall, close the game and remove `000_Codex_UI_IllustrationJaNai.package` from `SimCityData`. SimCity will read its original textures again.
+Launch SimCity normally. To uninstall, close the game and remove the copied package from `SimCityData`.
 
 If the builder reports a missing package or resource, check that the game path is correct and the installation is complete.
 
 ## Build the World mod
 
-Start from an installation with its original SimCity archives. The `conflicts` set updates game archives. If it is installed, uninstall it first using the build you installed from. The World build needs several gigabytes of free space. Choose a new output directory outside the game folder.
+Build from original SimCity archives. If the `conflicts` set is installed, uninstall it using the original build first. Keep the input archives stable throughout the build by using a clean copy or waiting for any EA app update or repair to finish. Allow several gigabytes of free space and choose a new output directory outside the game folder.
 
 ```powershell
 & $python .\build.py world --game $game --device cuda --output .\world-hd
@@ -79,7 +78,7 @@ Close SimCity. If replacing an installed build, uninstall it using its own build
 & $python .\install-world.py install --game $game --build .\world-hd
 ```
 
-To remove them, use the same build folder. Keep any original archive backups in `SimCityData` until uninstall finishes.
+To remove them, use the same build folder. Keep the original archive backups in `SimCityData` until uninstall finishes.
 
 ```powershell
 & $python .\install-world.py uninstall --game $game --build .\world-hd

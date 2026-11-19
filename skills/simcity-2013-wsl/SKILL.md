@@ -5,13 +5,17 @@ description: Run SimCity 2013 archive diagnostics, HD texture builds, and instal
 
 # SimCity 2013 WSL runner
 
-Set `SC2013_WSL_RUNNER` to the project's Windows SSH target or configured SSH alias. The helper uses OpenSSH configuration and known hosts. Set `SC2013_WSL_SSH_KEY` to select a key and `SC2013_WSL_DISTRO` to override `Ubuntu-24.04`.
+Run the helper from the repository root with Python 3.8+ and OpenSSH. Set `SC2013_WSL_RUNNER` to the Windows SSH target or configured alias. The connection uses key-based authentication and requires a known host key. Set `SC2013_WSL_SSH_KEY` to select a key and `SC2013_WSL_DISTRO` to override `Ubuntu-24.04`.
 
-From the checkout, run a command with literal arguments or pass a local Bash script for pipelines and multi-step checks. Set `SC2013_WSL_BUILD` to the existing WSL project build directory for the second example.
+Pass a single command as literal arguments after `--`. For pipelines or multiple steps, pass a local Bash script via `--script`. Commands start in the WSL user's home directory unless you pass `--cwd` with an existing WSL path.
 
 ```sh
 python3 skills/simcity-2013-wsl/scripts/wsl_runner.py -- printf '%s\n' 'WSL ready'
-python3 skills/simcity-2013-wsl/scripts/wsl_runner.py --cwd "$SC2013_WSL_BUILD" --script build/check-world.sh
+python3 skills/simcity-2013-wsl/scripts/wsl_runner.py --script /dev/stdin <<'BASH'
+set -eu
+pwd
+python3 --version
+BASH
 ```
 
-The helper streams the script over SSH and returns the remote exit status. For World builds, reuse the runner's model and texture cache and use clean game archives. Follow [the project verification guide](../../AGENTS.md#verification) for installer and gameplay checks.
+The helper returns the remote exit status. For World builds, reuse the runner's model and texture cache. Follow the [project verification guide](../../AGENTS.md#verification) for archive, installer and gameplay checks. For the portable installer build, use the [Windows runner instructions](../../installer/README.md#build-on-a-windows-runner).

@@ -1,6 +1,6 @@
 # Engineering memory
 
-Use [AGENTS.md](../AGENTS.md) to find the relevant code and guides. Historical observations and counts below come from the tested EA app installation with Cities of Tomorrow.
+See [AGENTS.md](../AGENTS.md) for source and workflow links. The observations below are historical results from an EA app installation with Cities of Tomorrow.
 
 ## Cleanup and launch
 
@@ -8,10 +8,14 @@ Use [AGENTS.md](../AGENTS.md) to find the relevant code and guides. Historical o
 - `1eb3e2f` disabled the expansion UI loader bindings and restored the base-game logo and tips. Attempts to remove or hollow out the expansion archive left startup or menus stuck. The supported cleanup flow keeps the expansion installed.
 - The startup override advances past the movie through the game's intro handler. It worked with a normal EA app launch. The separate `-noUpdates` argument produced a black screen.
 - Installation and removal distinguish known generated mods from unrelated files with the same names. Preserve this distinction when changing compatibility handling.
-- The portable Qt setup found the EA app installation through the Maxis registry key on the Windows runner. Checks using its bundled backend on a disposable copy covered repair of a missing mod package, repeated removal, refusal to replace an unfamiliar package and preservation of the original archive hashes. The packaged Qt window started with a system-only PATH.
-- The reusable Qt frontend was synchronized with SimCity 4 UHD at `81b9640`. SimCity 2013 retains direct component selection and its own texture ZIP format. Windows checks covered bundled Qt startup and Cleanup install, configure and remove on archive copies. Selective export and repeat import were verified with a disposable cache.
 - Intermittent menu loading occurred before and after texture tests. EA logs did not establish an authentication cause. The in-game Single Player mode and EA app offline mode are separate controls. No forced-offline launch flag was verified. Reproduce via the normal EA app launch, then vary one setting or package set per test.
 - The clinic's two alternate graphic states inherit the hospital's detail rows, including its wellness van query. In an offline test with the original JavaScript and layouts, returning no data for that query left the treatment and waiting-room rows unfinished. Giving the alternate states the normal clinic's rows removed the hospital query and let the panel render. The native game's response in the reported city remains unverified.
+
+## Windows setup
+
+- The packaged Qt window started on the Windows runner with a system-only PATH. Setup found the EA app installation through the Maxis registry key. Checks using the bundled backend on disposable copies covered install, configure, repair of a missing mod package, repeated removal, refusal to replace an unfamiliar package and preservation of original archive hashes.
+- SimCity 2013 retains direct component selection and its own texture ZIP format. Selective export and repeat import were verified with a disposable cache. The Qt frontend was synchronized with [SimCity 4 UHD at `81b9640`](https://github.com/Feverqwe/simcity4-hd/commit/81b9640416e3d9f155fdce5163d2d5d03b17cc31).
+- Setup installed Cleanup, UHD UI and all World sets from verified builds, then removed UI independently and restored the original World archives on uninstall. A separate fixture ran the bundled builder with the CPU model and reinstalled the assembled World package using the package cache and Python.
 
 ## HD UI
 
@@ -22,7 +26,7 @@ Use [AGENTS.md](../AGENTS.md) to find the relevant code and guides. Historical o
 
 ## HD World
 
-- The early exporter used ordinary interpolation to check decoding and dimensions. An early model run processed 4,691 unique PNGs in about 2 h 56 min on an RTX 5070 Ti in WSL, covering one face per detected six-face container. The later full build updated 5,030 DBPF resources, including all supported faces. Inventory rows, unique images, faces, texture sections and resources are different units.
+- When comparing World build reports, distinguish DBPF resources from texture sections, faces and unique images. Early WSL model runs included one face per detected six-face container. The later full build included all supported faces.
 - One RW4 resource can hold several texture sections. Keep each resource in one set, preserve non-texture sections and retain the original mip levels. The tested six-face containers held one complete mip chain per face. Some represented separate terrain materials.
 - Raster resources can represent decals, material maps or masks. Decal classification uses game dictionaries. Use the channel semantics to guide upscaling and encoding. Small textures can encode palettes or material parameters. Format codes `0x32` and `0x74` refer to L8 and four-channel float respectively.
 - The water tower (`e3fa0101`) and public library (`757273ab`) use BGRA8 facade palettes with one 512×16 mip. Building shaders address their fixed texel grid. Sampling the old HD palettes at the original material coordinates produced purple or pink where the stock palettes returned muted colors. Preserve these lookup textures at their original resolution and pixel values. See the [OpenSCP facade shader analysis](https://github.com/FluffyChi-Xing/fluffy-open-scp/blob/master/docs/re/building-facade-engine-analysis.md).
@@ -31,7 +35,6 @@ Use [AGENTS.md](../AGENTS.md) to find the relevant code and guides. Historical o
 - Red flashing lights were observed with World disabled, and menu symptoms occurred at different points in testing. No specific texture regression was isolated. Test the suspect set first. A stock World comparison requires restoring the original archives as well as removing overlays. Keep the UI installation consistent across captures.
 - `v1.3.0` could leave the installer unable to recover if interrupted or if EA repair restored only some archives. `d26bbe0` fixed this for `v1.3.1`. Checks covered retry, rollback, repeated commands and refusal to replace unfamiliar archive bytes.
 - UI and World share cached native model output for identical RGB inputs. Their prepared textures keep their own alpha handling and formats. The migrated World cache reproduced the installed cubemap overlay SHA-256 in WSL without loading the model.
-- On Windows the packaged setup installed Cleanup, UHD UI and all World sets from verified builds, then removed UI independently and restored the original World archives on uninstall. A separate clean fixture ran the bundled builder with the CPU model and reinstalled the assembled World package with only the package cache and Python present.
 
 ## Regression catalog
 
@@ -45,7 +48,8 @@ Use [AGENTS.md](../AGENTS.md) to find the relevant code and guides. Historical o
 | Building facade palettes | Build `rw4` from clean archives and check the water tower and public library palette IDs against the resulting package. For visual comparison, inspect both buildings at the same camera position, zoom and time of day. | The game uses the original palettes and the other supported textures still receive HD replacements. |
 | Duplicate World IDs | Build `conflicts` and re-read affected resources in each patched archive. | Resource IDs and archive names are preserved, distinct variants remain distinct, and untouched variants retain their bytes. |
 | Interrupted World installation | Install an unrelated set on a disposable game copy. Interrupt `conflicts` between archive replacements, then test retry and rollback from separate copies of the mixed state. | Retry completes installation, rollback restores original hashes, and both preserve the unrelated set. An archive with unfamiliar bytes is left untouched. |
+| Portable Setup | Inspect the packaged runtime and start Setup in Windows with a system-only PATH. Install selected components on a disposable game copy, change the selection, and remove them. For cache transfer changes, export selected groups and import the ZIP twice into a disposable cache. | Setup starts without an external Qt install, applies the selected components, and restores original archive hashes on removal. Import adds the selected textures and can be repeated. |
 
 ## Open issue
 
-World building can retain a DBPF index offset collected before an external archive change. The checksum verifies the copied archive against the source at copy time. Offsets may come from an earlier version. To reproduce, replace a scratch archive between scan and copy. A fix should read and patch a consistent snapshot and re-read the generated entries to verify the resource IDs.
+An external write during a World build can leave the `conflicts` patcher with stale DBPF index offsets. The copy checksum covers source bytes at copy time. Use stable archive copies for builds. To investigate the race, replace a scratch archive between scan and copy and check whether generated entries still point to the expected resource IDs.
