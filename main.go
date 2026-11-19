@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"errors"
 	"flag"
@@ -92,158 +93,60 @@ func buildSponsoredCleanup(dataDir string) ([]byte, error) {
 	return writePackage(sponsored), nil
 }
 
-type change struct {
-	path, staged string
-	original     []byte
-	remove       bool
-}
-
 const startupMod = "000_Codex_Skip_Intro.package"
 const legacyStartupHash = "af033cb4eae9ec6c43a59c3439499544c5de1e0dcd5743e8546231d3d5b1dbd3"
 const legacyLogoHash = "37cc97ee766ade2d1690a855045977893275e5e60f2fbf0995ea8f1746abf5f3"
 const sponsoredMod = "000_Codex_Sponsored_Buildings.package"
 const legacySponsoredHash = "b8371e6c0cd36568328975bebbbb78090998ba03ac0dd7b5b63f62ef76307cda"
 
-func planChanges(dataDir string, packages map[string][]byte, remove func(string) bool) ([]change, error) {
-	var changes []change
+func planCleanupChanges(dataDir string, packages map[string][]byte, remove func(string) bool) ([]setupFileChange, error) {
+	var changes []setupFileChange
 	for _, name := range sortedNames(packages) {
 		path := filepath.Join(dataDir, name)
-		content, err := os.ReadFile(path)
-		switch {
-		case err == nil:
-			hash := fmt.Sprintf("%x", sha256.Sum256(content))
-			legacy := (name == sponsoredMod && hash == legacySponsoredHash) ||
-				(name == startupMod && (hash == legacyStartupHash || hash == legacyLogoHash))
-			if !legacy && !bytes.Equal(content, packages[name]) {
-				return nil, fmt.Errorf("existing file differs from this mod: %s", path)
-			}
-			if remove(name) || legacy {
-				changes = append(changes, change{path: path, original: content, remove: true})
-			}
-			if legacy && !remove(name) {
-				changes = append(changes, change{path: path})
-			}
-		case errors.Is(err, os.ErrNotExist):
-			if !remove(name) {
-				changes = append(changes, change{path: path})
-			}
-		default:
+		hash, err := setupFileState(path)
+		if err != nil {
 			return nil, err
+		}
+		desired := setupBytesChange(name, hash, packages[name])
+		legacy := (name == sponsoredMod && hash == legacySponsoredHash) ||
+			(name == startupMod && (hash == legacyStartupHash || hash == legacyLogoHash))
+		if hash != "" && hash != desired.After && !legacy {
+			return nil, fmt.Errorf("existing file differs from this mod: %s", path)
+		}
+		if remove(name) {
+			if hash != "" {
+				changes = append(changes, setupRemoval(name, hash))
+			}
+		} else if hash != desired.After {
+			changes = append(changes, desired)
 		}
 	}
 	if _, included := packages[ep1BindingsMod]; included {
 		for _, legacy := range legacyExpansionPackages {
-			path := filepath.Join(dataDir, legacy.name)
-			old, err := os.ReadFile(path)
-			if err != nil && !errors.Is(err, os.ErrNotExist) {
+			hash, err := setupFileState(filepath.Join(dataDir, legacy.name))
+			if err != nil {
 				return nil, err
 			}
-			if err == nil && fmt.Sprintf("%x", sha256.Sum256(old)) == legacy.hash {
-				changes = append(changes, change{path: path, original: old, remove: true})
+			if hash == legacy.hash {
+				changes = append(changes, setupRemoval(filepath.ToSlash(legacy.name), hash))
 			}
 		}
 	}
 	return changes, nil
 }
 
-func apply(dataDir string, packages map[string][]byte, remove bool, output io.Writer) error {
-	if err := requireClosed(); err != nil {
-		return err
-	}
-	unlock, err := lockGame(dataDir)
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	return applyCleanup(dataDir, packages, func(string) bool { return remove }, output)
-}
-
-func applyCleanup(dataDir string, packages map[string][]byte, remove func(string) bool, output io.Writer) error {
-	changes, err := planChanges(dataDir, packages, remove)
-	if err != nil {
-		return err
-	}
+func reportCleanupChanges(output io.Writer, changes []setupFileChange) {
 	if len(changes) == 0 {
 		fmt.Fprintln(output, "No changes needed.")
-		return nil
-	}
-	stage, err := os.MkdirTemp(dataDir, ".simcity-cleanup-")
-	if err != nil {
-		return err
-	}
-	cleanup := true
-	defer func() {
-		if cleanup {
-			os.RemoveAll(stage)
-		}
-	}()
-	for i := range changes {
-		item := &changes[i]
-		item.staged = filepath.Join(stage, fmt.Sprintf("%d.package", i))
-		if !item.remove {
-			if err := os.WriteFile(item.staged, packages[filepath.Base(item.path)], 0644); err != nil {
-				return err
-			}
-		}
-	}
-	if err := requireClosed(); err != nil {
-		return err
-	}
-	for i, item := range changes {
-		if err := item.apply(); err != nil {
-			for j := i - 1; j >= 0; j-- {
-				if rollbackErr := changes[j].rollback(); rollbackErr != nil {
-					cleanup = false
-					err = errors.Join(err, fmt.Errorf("rollback %s: %w", changes[j].path, rollbackErr))
-				}
-			}
-			if !cleanup {
-				err = fmt.Errorf("%w; staged files are in %s", err, stage)
-			}
-			return err
-		}
+		return
 	}
 	for _, item := range changes {
 		action := "Installed"
-		if item.remove {
+		if item.After == "" {
 			action = "Removed"
 		}
-		fmt.Fprintf(output, "%s %s\n", action, filepath.Base(item.path))
+		fmt.Fprintf(output, "%s %s\n", action, item.Name)
 	}
-	return nil
-}
-
-func (item change) apply() error {
-	if item.remove {
-		current, err := os.ReadFile(item.path)
-		if err != nil {
-			return err
-		}
-		if !bytes.Equal(current, item.original) {
-			return fmt.Errorf("file changed while preparing to remove it: %s", item.path)
-		}
-		return os.Rename(item.path, item.staged)
-	}
-	// A hard link publishes the complete staged file without overwriting an existing file.
-	return os.Link(item.staged, item.path)
-}
-
-func (item change) rollback() error {
-	if item.remove {
-		return os.Link(item.staged, item.path)
-	}
-	current, err := os.Stat(item.path)
-	if err != nil {
-		return err
-	}
-	original, err := os.Stat(item.staged)
-	if err != nil {
-		return err
-	}
-	if !os.SameFile(current, original) {
-		return fmt.Errorf("file changed during installation")
-	}
-	return os.Remove(item.path)
 }
 
 func sortedNames(packages map[string][]byte) []string {
@@ -289,6 +192,19 @@ func run(args []string) error {
 		return fmt.Errorf("provide the SimCity directory and at most one mode")
 	}
 	dataDir := filepath.Join(flags.Arg(0), "SimCityData")
+	if !*check {
+		if err := requireClosed(); err != nil {
+			return err
+		}
+		unlock, err := lockGame(dataDir)
+		if err != nil {
+			return err
+		}
+		defer unlock()
+		if err := recoverSetup(dataDir); err != nil {
+			return err
+		}
+	}
 	packages, err := build(dataDir)
 	if err != nil {
 		return err
@@ -299,7 +215,15 @@ func run(args []string) error {
 		}
 		return nil
 	}
-	return apply(dataDir, packages, *remove, os.Stdout)
+	changes, err := planCleanupChanges(dataDir, packages, func(string) bool { return *remove })
+	if err != nil {
+		return err
+	}
+	if err := applySetupFiles(context.Background(), dataDir, changes); err != nil {
+		return err
+	}
+	reportCleanupChanges(os.Stdout, changes)
+	return nil
 }
 
 func main() {

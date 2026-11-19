@@ -10,9 +10,11 @@ Setup detects a registered EA app installation. If needed, select the game folde
 
 Choose the options you want under **SimCity Cleanup**, **Interface textures (2×)** and **3D world textures (2×)**, then select **Install**. Setup builds only the selected options. It downloads the tools and model as needed, and keeps the texture cache next to the EXE by default. The first world texture build can take several hours. Under **Advanced options**, you can choose a different cache folder.
 
+Setup checks available space for the game files and texture cache before preparing a build. If a download temporarily fails, choose **Retry** in the progress window to retry that download and reuse the files already prepared.
+
 To reuse textures on another PC, select **More actions → Export textures** and save the groups you want to a ZIP. **Original upscaled PNGs** can be reused when building interface or world textures. In the other copy of Setup, select **More actions → Import textures** before installing. Setup adds missing images to the selected cache and uses your local game files to build the mod packages.
 
-Reopen Setup to change your selection. Clear an installed option and choose **Apply changes** to remove it. To remove all components installed by Setup, choose **More actions → Remove mod…**. To remove a manually installed world mod, follow the [manual uninstall guide](ui-hd/README.md#install-and-remove-the-world-mod) using the original build folder.
+Reopen Setup to change your selection. Clear an installed option and choose **Apply changes** to remove it. To remove all components installed by Setup, choose **More actions → Remove mod…**. If Setup closes while applying changes, reopen it with the game closed to restore the previous installation. To remove a manually installed world mod, follow the [manual uninstall guide](ui-hd/README.md#install-and-remove-the-world-mod) using the original build folder.
 
 ## SimCity Cleanup
 

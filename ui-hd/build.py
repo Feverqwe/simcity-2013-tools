@@ -5,13 +5,12 @@ from io import BytesIO
 import json
 from pathlib import Path
 from struct import pack, pack_into, unpack
-from tempfile import NamedTemporaryFile
 from time import monotonic
 
 from PIL import Image, ImageChops
 
 from refpack import refpack
-from texture_cache import InferenceRequired, TextureCache, save_image
+from texture_cache import InferenceRequired, TextureCache, temporary_output
 from world import SETS
 
 PACKAGE_NAME = "000_Codex_UI_IllustrationJaNai.package"
@@ -93,7 +92,8 @@ def build(args):
         ids.add(key)
         groups[row["package"]].append(row)
 
-    textures = TextureCache(args.cache, args.weights, args.device, cached_only=args.cached_only)
+    textures = TextureCache(args.cache, args.weights, args.device, cached_only=args.cached_only,
+                            image_work_dirs=args.image_work_dir)
     count = len(ids)
     index_size = 8 + 28 * count
     header = bytearray(96)
@@ -104,13 +104,10 @@ def build(args):
     destination = args.output.resolve()
     if destination.is_relative_to(args.game.resolve()):
         raise ValueError("Build the package outside the game directory, then install it after closing the game.")
-    destination.parent.mkdir(parents=True, exist_ok=True)
     index = []
     progress = ResourceProgress()
     progress(0, count)
-    with NamedTemporaryFile(dir=destination.parent, suffix=".tmp", delete=False) as output:
-        temporary = Path(output.name)
-    try:
+    with temporary_output(destination, args.ui_work_dir) as temporary:
         with temporary.open("wb") as output:
             output.write(header)
             output.seek(len(header) + index_size)
@@ -132,7 +129,7 @@ def build(args):
                             raise ValueError(f"Invalid cached texture. Delete this file and retry: {cached}")
                     else:
                         result = textures.render(source, size, alpha)
-                        save_image(cache, result, "WEBP", lossless=True, method=1)
+                        textures.save_image(cache, result, "WEBP", lossless=True, method=1)
 
                     encoded = BytesIO()
                     if key[0] == 0x2F7D0004:
@@ -151,9 +148,6 @@ def build(args):
             output.write(pack("<II", 4, 0))
             for entry in sorted(index):
                 output.write(pack("<7I", *entry))
-        temporary.replace(destination)
-    finally:
-        temporary.unlink(missing_ok=True)
     print(f"Built {count} overrides: {destination}")
 
 
@@ -166,10 +160,15 @@ def main():
     parser.add_argument("--cache", type=Path, default=Path(".illustration-cache"))
     parser.add_argument("--cached-only", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--output", type=Path, help="UI package file or world output directory")
+    parser.add_argument("--ui-work-dir", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--world-work-dir", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--image-work-dir", type=Path, action="append", default=[], help=argparse.SUPPRESS)
     parser.add_argument("--match", help="build a test package for filenames containing this text")
     parser.add_argument("--sets", nargs="+", choices=SETS, help="World sets to build (default: all)")
     args = parser.parse_args()
     if args.mode == "world":
+        if args.ui_work_dir is not None:
+            parser.error("--ui-work-dir is only supported in ui mode")
         if args.match:
             parser.error("--match is only supported in ui mode")
         from world import build_world
@@ -183,6 +182,8 @@ def main():
         return
     if args.sets:
         parser.error("--sets is only supported in world mode")
+    if args.world_work_dir is not None:
+        parser.error("--world-work-dir is only supported in world mode")
     args.output = args.output or Path(PACKAGE_NAME)
     if args.match and args.output.name == PACKAGE_NAME:
         parser.error("--match requires a separate --output filename")

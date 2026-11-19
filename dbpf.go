@@ -16,6 +16,10 @@ var le = binary.LittleEndian
 var be = binary.BigEndian
 
 func readPackage(path string, selectID func(resourceID) bool) (resources, error) {
+	return readPackageRecords(path, selectID, false)
+}
+
+func readPackageRecords(path string, selectID func(resourceID) bool, checkAllBounds bool) (resources, error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -71,15 +75,20 @@ func readPackage(path string, selectID func(resourceID) bool) (resources, error)
 		record := index[cursor : cursor+20]
 		cursor += 20
 		id := resourceID{fields[0], fields[1], le.Uint32(record)}
-		if !selectID(id) {
+		selected := selectID(id)
+		if !selected && !checkAllBounds {
 			continue
 		}
 		position := le.Uint32(record[4:])
 		stored := le.Uint32(record[8:]) & 0x7fffffff
+		if position < 96 || uint64(position)+uint64(stored) > uint64(info.Size()) {
+			return nil, fmt.Errorf("invalid resource bounds for %08x:%08x:%08x", id.kind, id.group, id.instance)
+		}
+		if !selected {
+			continue
+		}
 		expanded := le.Uint32(record[12:])
-		if _, exists := result[id]; exists || position < 96 ||
-			uint64(position)+uint64(stored) > uint64(info.Size()) ||
-			stored > 16<<20 || expanded > 16<<20 {
+		if _, exists := result[id]; exists || stored > 16<<20 || expanded > 16<<20 {
 			return nil, fmt.Errorf("invalid resource %08x:%08x:%08x", id.kind, id.group, id.instance)
 		}
 		raw := make([]byte, stored)

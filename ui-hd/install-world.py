@@ -1,5 +1,6 @@
 """Install or remove a locally built World texture mod."""
 import argparse
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -19,6 +20,36 @@ def ensure_closed():
             raise ValueError("Close SimCity before changing its files")
 
 
+@contextmanager
+def setup_lock(data):
+    path = data / ".simcity-cleanup.lock"
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        create = kernel.CreateFileW
+        create.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+                           wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+        create.restype = wintypes.HANDLE
+        kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+        # Match the setup backend's exclusive, delete-on-close lock.
+        handle = create(str(path), 0x40010000, 0, None, 4, 0x04000080, None)
+        if handle == ctypes.c_void_p(-1).value:
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            yield
+        finally:
+            kernel.CloseHandle(handle)
+    else:
+        import fcntl
+
+        fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "r+b") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            yield
+
+
 def check_hash(path, expected):
     if not path.is_file() or checksum(path) != expected:
         raise ValueError(f"Unexpected or missing file: {path}")
@@ -29,6 +60,14 @@ def update(mode, game, build, sets, *, validate_only=False):
     build = build.resolve()
     if not data.is_dir() or build.is_relative_to(data.parent):
         raise ValueError("Choose the game directory and a build directory outside it")
+    with setup_lock(data):
+        journal = data / ".simcity-2013-setup.transaction"
+        if journal.exists() or journal.is_symlink():
+            raise ValueError("Open SimCity 2013 Setup to recover the interrupted installation first")
+        update_world(mode, data, build, sets, validate_only=validate_only)
+
+
+def update_world(mode, data, build, sets, *, validate_only):
     manifest = json.loads((build / "install.json").read_text(encoding="utf-8"))
     available = set(manifest["overlays"])
     if manifest["archives"]:

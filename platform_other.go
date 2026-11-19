@@ -9,11 +9,7 @@ import (
 
 func requireClosed() error { return nil }
 
-func lockGame(string) (func(), error) { return func() {}, nil }
-
 func findGame() string { return "" }
-
-func lockSetupPath(string) (func(), error) { return func() {}, nil }
 
 func backgroundProcess(*exec.Cmd) {}
 

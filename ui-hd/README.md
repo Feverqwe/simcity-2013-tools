@@ -98,4 +98,6 @@ Use the same selection to remove only that set.
 
 If an install or uninstall is interrupted, close the game and rerun the same command with the same build and set selection. To roll back an interrupted install, run `uninstall` for those sets.
 
+If the script reports an interrupted Setup operation, reopen SimCity 2013 Setup with the game closed and allow recovery to finish before running the manual command again.
+
 UI and World can be installed or removed independently.

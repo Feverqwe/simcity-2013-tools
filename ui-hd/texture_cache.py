@@ -1,4 +1,5 @@
 """Reuse native model output independently of game texture packaging."""
+from contextlib import contextmanager
 from hashlib import file_digest, sha256
 from pathlib import Path
 from struct import pack
@@ -48,12 +49,18 @@ def load_model(archive_path, device):
     return model.to(device=device, dtype=torch.float32)
 
 
-def save_image(path, image, image_format, **options):
+@contextmanager
+def temporary_output(path, work_dir=None):
     path.parent.mkdir(parents=True, exist_ok=True)
-    with NamedTemporaryFile(dir=path.parent, suffix=".tmp", delete=False) as file:
+    directory = work_dir or path.parent
+    if work_dir is not None:
+        if work_dir.parent.resolve() != path.parent.resolve():
+            raise ValueError(f"Put the work directory beside the output: {path}")
+        work_dir.mkdir(mode=0o700, exist_ok=True)
+    with NamedTemporaryFile(dir=directory, suffix=".tmp", delete=False) as file:
         temporary = Path(file.name)
     try:
-        image.save(temporary, image_format, **options)
+        yield temporary
         temporary.replace(path)
     finally:
         temporary.unlink(missing_ok=True)
@@ -64,12 +71,18 @@ class InferenceRequired(Exception):
 
 
 class TextureCache:
-    def __init__(self, root, weights, device, *, cached_only=False):
+    def __init__(self, root, weights, device, *, cached_only=False, image_work_dirs=()):
         self.root = root
         self.weights = weights
         self.device = device
         self.model = None
         self.cached_only = cached_only
+        self.image_work_dirs = {path.parent.resolve(): path for path in image_work_dirs}
+
+    def save_image(self, path, image, image_format, **options):
+        work_dir = self.image_work_dirs[path.parent.resolve()] if self.image_work_dirs else None
+        with temporary_output(path, work_dir) as temporary:
+            image.save(temporary, image_format, **options)
 
     def render(self, source, size, alpha):
         rgb = source.convert("RGB")
@@ -88,7 +101,7 @@ class TextureCache:
             result = self.infer(pixels, rgb.size)
             if result.size != expected:
                 raise ValueError("Unexpected model output size")
-            save_image(path, result, "PNG", compress_level=1)
+            self.save_image(path, result, "PNG", compress_level=1)
         if result.size != size:
             result = result.resize(size, Image.Resampling.LANCZOS)
         result.putalpha(alpha)

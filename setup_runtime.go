@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -27,8 +28,79 @@ const modelZIP = "IllustrationJaNai_V3detail.zip"
 var hdSource embed.FS
 
 type setupRuntime struct {
-	dependencies, scripts, python string
-	emit                          func(any) error
+	dependencies, scripts, temp, python string
+	emit                                func(any) error
+	waitForRetry                        func() error
+	reserve                             func() []setupSpaceRequest
+	httpClient                          *http.Client
+}
+
+var setupDownloadClient = &http.Client{Timeout: 2 * time.Hour}
+
+func (r *setupRuntime) checkSpace(extra ...setupSpaceRequest) error {
+	if r.reserve != nil {
+		extra = append(extra, r.reserve()...)
+	}
+	return checkSetupSpace(extra...)
+}
+
+func (r *setupRuntime) pythonSpace() []setupSpaceRequest {
+	folder := filepath.Join(r.dependencies, "python-3.12.10")
+	var requests []setupSpaceRequest
+	if !regularFile(filepath.Join(folder, "python.exe")) {
+		requests = append(requests, setupSpaceRequest{r.dependencies, "Python download and extraction", 128 * setupMiB})
+	}
+	if !regularFile(filepath.Join(folder, "pillow-12.0.0.ready")) {
+		requests = append(requests,
+			setupSpaceRequest{folder, "image processing tools", 32 * setupMiB},
+			setupSpaceRequest{r.temp, "temporary image processing downloads", 32 * setupMiB})
+	}
+	return requests
+}
+
+type retrySetupDownload struct{ error }
+
+func (r *setupRuntime) resource(ctx context.Context, label string, attempt func() error) error {
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		r.step(label)
+		err := attempt()
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err == nil {
+			return nil
+		}
+		var retryable retrySetupDownload
+		err = fmt.Errorf("%s: %w", label, err)
+		if r.waitForRetry == nil || !errors.As(err, &retryable) {
+			return err
+		}
+		if err := r.emit(setupEvent{Type: "retry-resource", Text: err.Error()}); err != nil {
+			return err
+		}
+		if err := r.waitForRetry(); err != nil {
+			return err
+		}
+	}
+}
+
+func (r *setupRuntime) download(ctx context.Context, label, file, url, digest string, limit int64) error {
+	if existing, _ := setupHash(file); existing == digest {
+		return nil
+	}
+	return r.resource(ctx, label, func() error {
+		if err := r.checkSpace(setupSpaceRequest{filepath.Dir(file), label, uint64(limit)}); err != nil {
+			return err
+		}
+		client := r.httpClient
+		if client == nil {
+			client = setupDownloadClient
+		}
+		return downloadSetupFile(ctx, client, file, url, digest, limit)
+	})
 }
 
 func (r *setupRuntime) step(text string) {
@@ -42,15 +114,17 @@ func (r *setupRuntime) prepare(ctx context.Context) error {
 	if err := os.MkdirAll(r.dependencies, 0755); err != nil {
 		return err
 	}
+	if err := os.MkdirAll(r.temp, 0700); err != nil {
+		return err
+	}
 	folder := filepath.Join(r.dependencies, "python-3.12.10")
 	executable := filepath.Join(folder, "python.exe")
 	if _, err := os.Stat(executable); errors.Is(err, os.ErrNotExist) {
-		r.step("Downloading Python for texture processing…")
 		archive := filepath.Join(r.dependencies, "python-3.12.10.zip")
-		if err := downloadSetupFile(ctx, archive, pythonURL, pythonSHA, 32<<20); err != nil {
+		if err := r.download(ctx, "Downloading Python for texture processing", archive, pythonURL, pythonSHA, 32<<20); err != nil {
 			return err
 		}
-		if err := extractSetupPython(ctx, archive, folder); err != nil {
+		if err := r.extractPython(ctx, archive, folder); err != nil {
 			return err
 		}
 	} else if err != nil {
@@ -59,8 +133,10 @@ func (r *setupRuntime) prepare(ctx context.Context) error {
 	r.python = executable
 	marker := filepath.Join(folder, "pillow-12.0.0.ready")
 	if _, err := os.Stat(marker); errors.Is(err, os.ErrNotExist) {
-		r.step("Installing image processing tools…")
-		if err := r.pip(ctx, "https://pypi.org/simple", "Pillow==12.0.0"); err != nil {
+		if err := r.checkSpace(r.pythonSpace()...); err != nil {
+			return err
+		}
+		if err := r.pip(ctx, "Installing Pillow", "https://pypi.org/simple", "Pillow==12.0.0"); err != nil {
 			return err
 		}
 		if err := os.WriteFile(marker, nil, 0600); err != nil {
@@ -78,6 +154,9 @@ func (r *setupRuntime) prepare(ctx context.Context) error {
 		return err
 	}
 	for _, entry := range files {
+		if entry.Name() == "install-world.py" {
+			continue
+		}
 		data, err := hdSource.ReadFile("ui-hd/" + entry.Name())
 		if err != nil {
 			return err
@@ -89,18 +168,46 @@ func (r *setupRuntime) prepare(ctx context.Context) error {
 	return nil
 }
 
-func (r *setupRuntime) pip(ctx context.Context, index string, packages ...string) error {
+func (r *setupRuntime) pip(ctx context.Context, label, index string, packages ...string) error {
 	args := []string{"-m", "pip", "--isolated", "--disable-pip-version-check", "install",
 		"--no-input", "--only-binary=:all:", "--cache-dir", filepath.Join(r.dependencies, "pip-cache"),
 		"--index-url", index}
-	return r.command(ctx, append(args, packages...)...)
+	return r.resource(ctx, label, func() error {
+		var diagnostic setupOutputTail
+		err := r.command(ctx, &diagnostic, append(args, packages...)...)
+		if err == nil {
+			return nil
+		}
+		details := strings.TrimSpace(string(diagnostic))
+		if details != "" {
+			err = fmt.Errorf("%w: %s", err, details)
+		}
+		if pipNetworkFailure(details) {
+			return retrySetupDownload{err}
+		}
+		return err
+	})
 }
 
-func (r *setupRuntime) command(ctx context.Context, args ...string) error {
+func pipNetworkFailure(output string) bool {
+	for _, marker := range []string{"ReadTimeoutError", "ConnectTimeoutError", "NewConnectionError",
+		"ConnectionResetError", "RemoteDisconnected", "Temporary failure in name resolution", "Max retries exceeded", " too many 5", " 429 Client Error", " 503 Server Error"} {
+		if strings.Contains(output, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *setupRuntime) command(ctx context.Context, diagnostic io.Writer, args ...string) error {
 	command := exec.CommandContext(ctx, r.python, append([]string{"-I", "-X", "utf8", "-u"}, args...)...)
 	backgroundProcess(command)
 	command.Dir = filepath.Dir(r.python)
+	command.Env = append(os.Environ(), "TMP="+r.temp, "TEMP="+r.temp, "TMPDIR="+r.temp)
 	command.Stdout, command.Stderr = os.Stderr, os.Stderr
+	if diagnostic != nil {
+		command.Stderr = io.MultiWriter(os.Stderr, diagnostic)
+	}
 	err := command.Run()
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -156,7 +263,7 @@ func (tail *setupOutputTail) Write(data []byte) (int, error) {
 	return len(data), nil
 }
 
-func (r *setupRuntime) prepareInference(ctx context.Context) (string, error) {
+func (r *setupRuntime) prepareInference(ctx context.Context, cacheSpace setupSpaceRequest) (string, error) {
 	device := "cpu"
 	if _, err := os.Stat(filepath.Join(os.Getenv("SystemRoot"), "System32", "nvcuda.dll")); err == nil {
 		device = "cuda"
@@ -165,53 +272,82 @@ func (r *setupRuntime) prepareInference(ctx context.Context) (string, error) {
 	if device == "cuda" {
 		index, build = "https://download.pytorch.org/whl/cu128", "cu128"
 	}
-	check := "import torch; import safetensors, spandrel; assert torch.__version__.endswith('+" + build + "')"
+	check := "import torch; import torchvision, safetensors, spandrel; assert torch.__version__.endswith('+" + build + "')"
 	if device == "cuda" {
 		check += "; torch.cuda.init()"
 	}
-	if err := r.command(ctx, "-c", check); err != nil {
-		r.step("Installing upscale tools for " + strings.ToUpper(device) + "…")
-		if err := r.pip(ctx, index, "torch==2.11.0+"+build, "torchvision==0.26.0+"+build); err != nil {
+	weights := filepath.Join(r.dependencies, modelZIP)
+	requests := []setupSpaceRequest{cacheSpace}
+	modelHash, _ := setupHash(weights)
+	if modelHash != modelSHA {
+		requests = append(requests, setupSpaceRequest{r.dependencies, "upscale model", 350 * setupMiB})
+	}
+	if err := r.command(ctx, nil, "-c", check); err != nil {
+		wheelBytes, installedBytes := 512*setupMiB, 1536*setupMiB
+		if device == "cuda" {
+			wheelBytes, installedBytes = 4096*setupMiB, 6144*setupMiB
+		}
+		tools := []setupSpaceRequest{
+			{r.temp, "temporary upscale downloads and extraction", wheelBytes + installedBytes},
+			{filepath.Join(r.dependencies, "pip-cache"), "upscale download cache", wheelBytes},
+			{filepath.Dir(r.python), "installed upscale tools", installedBytes},
+		}
+		if err := r.checkSpace(append(tools, requests...)...); err != nil {
 			return "", err
 		}
-		if err := r.pip(ctx, "https://pypi.org/simple", "safetensors==0.5.3", "spandrel==0.4.2", "numpy==2.2.6"); err != nil {
+		if err := r.pip(ctx, "Installing PyTorch for "+strings.ToUpper(device), index, "torch==2.11.0+"+build); err != nil {
 			return "", err
 		}
-		if err := r.command(ctx, "-c", check); err != nil {
+		if err := r.pip(ctx, "Installing TorchVision for "+strings.ToUpper(device), index, "torchvision==0.26.0+"+build); err != nil {
+			return "", err
+		}
+		if err := r.pip(ctx, "Installing model support tools", "https://pypi.org/simple", "safetensors==0.5.3", "spandrel==0.4.2", "numpy==2.2.6"); err != nil {
+			return "", err
+		}
+		if err := r.command(ctx, nil, "-c", check); err != nil {
 			return "", fmt.Errorf("start the %s upscaler: %w", device, err)
 		}
 	}
-	weights := filepath.Join(r.dependencies, modelZIP)
-	if hash, _ := setupHash(weights); hash != modelSHA {
-		r.step("Downloading the IllustrationJaNai model…")
-		if err := downloadSetupFile(ctx, weights, modelURL, modelSHA, 350<<20); err != nil {
+	if err := r.checkSpace(requests...); err != nil {
+		return "", err
+	}
+	if modelHash != modelSHA {
+		if err := r.download(ctx, "Downloading the IllustrationJaNai model", weights, modelURL, modelSHA, 350<<20); err != nil {
 			return "", err
 		}
 	}
 	return device, nil
 }
 
-func downloadSetupFile(ctx context.Context, file, url, want string, limit int64) error {
-	if existing, _ := setupHash(file); existing == want {
-		return nil
-	}
+func downloadSetupFile(ctx context.Context, client *http.Client, file, url, want string, limit int64) error {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
 	}
-	client := http.Client{Timeout: 2 * time.Hour}
 	response, err := client.Do(request)
 	if err != nil {
+		var network net.Error
+		if errors.As(err, &network) {
+			return retrySetupDownload{err}
+		}
 		return err
 	}
 	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK || response.ContentLength > limit {
+	status := response.StatusCode
+	if status == http.StatusRequestTimeout || status == http.StatusTooManyRequests || status >= 500 {
+		return retrySetupDownload{fmt.Errorf("download %s: HTTP %s", filepath.Base(file), response.Status)}
+	}
+	if status != http.StatusOK || response.ContentLength > limit {
 		return fmt.Errorf("download %s: HTTP %s or unexpected file size", filepath.Base(file), response.Status)
 	}
 	return writeSetupFile(file, func(output io.Writer) error {
 		digest := sha256.New()
 		count, err := io.Copy(io.MultiWriter(output, digest), io.LimitReader(response.Body, limit+1))
 		if err != nil {
+			var network net.Error
+			if errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &network) {
+				return retrySetupDownload{err}
+			}
 			return err
 		}
 		if count > limit || fmt.Sprintf("%x", digest.Sum(nil)) != want {
@@ -221,12 +357,21 @@ func downloadSetupFile(ctx context.Context, file, url, want string, limit int64)
 	})
 }
 
-func extractSetupPython(ctx context.Context, archive, folder string) error {
+func (r *setupRuntime) extractPython(ctx context.Context, archive, folder string) error {
 	reader, err := zip.OpenReader(archive)
 	if err != nil {
 		return err
 	}
 	defer reader.Close()
+	var expanded uint64
+	for _, entry := range reader.File {
+		if strings.HasPrefix(entry.Name, "tools/") && entry.Mode().IsRegular() {
+			expanded += entry.UncompressedSize64
+		}
+	}
+	if err := r.checkSpace(setupSpaceRequest{filepath.Dir(folder), "extracted Python", expanded}); err != nil {
+		return err
+	}
 	stage, err := os.MkdirTemp(filepath.Dir(folder), ".python-")
 	if err != nil {
 		return err

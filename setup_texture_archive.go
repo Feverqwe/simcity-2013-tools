@@ -21,14 +21,20 @@ import (
 const textureArchivePrefix = "SimCity2013-Textures-v1/"
 const maxTextureImageSize = 512 << 20
 
+const (
+	interfaceTextureFolder = "InterfaceTextures"
+	worldTextureFolder     = "world/world-illustration-v1"
+	upscaledTextureFolder  = "UpscaledImages"
+)
+
 type textureImageFolder struct {
 	id, label, path, extension string
 }
 
 var textureImageFolders = []textureImageFolder{
-	{"ui", "Interface textures", "InterfaceTextures", ".webp"},
-	{"world-illustrations", "3D world textures", "world/world-illustration-v1", ".png"},
-	{"world", "Original upscaled PNGs", "UpscaledImages", ".png"},
+	{"ui", "Interface textures", interfaceTextureFolder, ".webp"},
+	{"world-illustrations", "3D world textures", worldTextureFolder, ".png"},
+	{"world", "Original upscaled PNGs", upscaledTextureFolder, ".png"},
 }
 
 type setupTextureGroup struct {
@@ -239,7 +245,7 @@ func addTextureImage(ctx context.Context, root *os.Root, writer *zip.Writer, nam
 	if err != nil {
 		return err
 	}
-	size, err := io.Copy(target, io.LimitReader(textureRead{ctx, source}, info.Size()+1))
+	size, err := io.Copy(target, io.LimitReader(setupContextReader{ctx, source}, info.Size()+1))
 	if err != nil {
 		return err
 	}
@@ -311,7 +317,7 @@ func importTextureImage(ctx context.Context, root *os.Root, name string, entry *
 	temp := filepath.Base(file.Name())
 	defer root.Remove(temp)
 	defer file.Close()
-	size, err := io.Copy(file, io.LimitReader(textureRead{ctx, input}, int64(entry.UncompressedSize64)+1))
+	size, err := io.Copy(file, io.LimitReader(setupContextReader{ctx, input}, int64(entry.UncompressedSize64)+1))
 	if err != nil {
 		return err
 	}
@@ -335,7 +341,7 @@ func importTextureImage(ctx context.Context, root *os.Root, name string, entry *
 
 func checkTextureImage(ctx context.Context, file *os.File, name string, size int64) error {
 	if strings.HasSuffix(name, ".png") {
-		reader := textureRead{ctx, file}
+		reader := setupContextReader{ctx, file}
 		config, err := png.DecodeConfig(reader)
 		if err != nil {
 			return err
@@ -361,16 +367,4 @@ func checkTextureImage(ctx context.Context, file *os.File, name string, size int
 		return errors.New("invalid WebP image")
 	}
 	return nil
-}
-
-type textureRead struct {
-	ctx context.Context
-	io.Reader
-}
-
-func (r textureRead) Read(data []byte) (int, error) {
-	if err := r.ctx.Err(); err != nil {
-		return 0, err
-	}
-	return r.Reader.Read(data)
 }

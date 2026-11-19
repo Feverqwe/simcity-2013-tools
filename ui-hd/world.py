@@ -1,6 +1,6 @@
 """Build IllustrationJaNai texture replacements for SimCity’s 3D world."""
 from collections import Counter
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 from hashlib import file_digest, sha256
 from io import BytesIO
 import json
@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 
 from PIL import Image
 
-from texture_cache import TextureCache, save_image
+from texture_cache import TextureCache
 
 RW4, RASTER = 0x2F4E681B, 0x2F4E681C
 TEXTURE, BLOB = 0x20003, 0x10030
@@ -208,7 +208,8 @@ def renderer(args):
     root = args.cache.resolve()
     if root.is_relative_to(args.game.resolve()):
         raise ValueError("Put the cache outside the game directory")
-    textures = TextureCache(root, args.weights, args.device, cached_only=args.cached_only)
+    textures = TextureCache(root, args.weights, args.device, cached_only=args.cached_only,
+                            image_work_dirs=args.image_work_dir)
 
     def render(fmt, w, h, payload, raster):
         key = sha256(pack("<III?", fmt, w, h, raster) + payload).hexdigest()
@@ -226,7 +227,7 @@ def renderer(args):
         sampler = Image.Resampling.NEAREST if raster else Image.Resampling.BILINEAR
         alpha = source.getchannel("A").resize(size, sampler)
         image = textures.render(source, size, alpha).convert(mode)
-        save_image(cache, image, "PNG", compress_level=1)
+        textures.save_image(cache, image, "PNG", compress_level=1)
         return image
 
     return render
@@ -345,7 +346,14 @@ def build_world(args, extract, package_index, progress):
     entries = {name: [] for name in OVERLAYS if name in selected}
     manifest = {"overlays": {}, "archives": {}}
     output.parent.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(dir=output.parent, prefix=".world-build-") as scratch:
+    if args.world_work_dir is None:
+        workspace = TemporaryDirectory(dir=output.parent, prefix=".world-build-")
+    else:
+        work_dir = args.world_work_dir.resolve()
+        if work_dir.parent != output.parent:
+            raise ValueError("Put the World work directory beside the output directory")
+        workspace = nullcontext(work_dir)
+    with workspace as scratch:
         staged = Path(scratch) / "result"
         staged.mkdir()
         with ExitStack() as stack:

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -99,7 +100,7 @@ func setupCommand(args []string, emit func(any) error) error {
 			return err
 		}
 	}
-	if !filepath.IsAbs(*game) || !regularFile(filepath.Join(*game, "SimCityData", "SimCity_App.package")) {
+	if !filepath.IsAbs(*game) {
 		return setupFieldError{"game", errors.New("Choose the SimCity installation folder containing SimCityData and its original game archives.")}
 	}
 	gamePath, err := filepath.EvalSymlinks(*game)
@@ -107,6 +108,30 @@ func setupCommand(args []string, emit func(any) error) error {
 		return setupFieldError{"game", err}
 	}
 	data := filepath.Join(gamePath, "SimCityData")
+	if info, err := os.Stat(data); err != nil || !info.IsDir() {
+		return setupFieldError{"game", errors.New("Choose the SimCity installation folder containing SimCityData and its original game archives.")}
+	}
+	// Inspection normally only reads the installation. An interrupted write needs the game lock.
+	active, err := setupPending(data)
+	if err != nil {
+		return err
+	}
+	if command != "inspect" || active {
+		if err := requireClosed(); err != nil {
+			return err
+		}
+		unlock, err := lockGame(data)
+		if err != nil {
+			return err
+		}
+		defer unlock()
+		if err := recoverSetup(data); err != nil {
+			return err
+		}
+	}
+	if !regularFile(filepath.Join(data, "SimCity_App.package")) {
+		return setupFieldError{"game", errors.New("Choose the SimCity installation folder containing SimCityData and its original game archives.")}
+	}
 	installed := detectComponents(data)
 	report := func() error {
 		for _, enabled := range installed {
@@ -140,101 +165,105 @@ func setupCommand(args []string, emit func(any) error) error {
 	if command == "install" && len(wantedCleanup) == 0 && !*ui && len(wantedWorld) == 0 {
 		return errors.New("Select at least one component to install.")
 	}
-	if err := requireClosed(); err != nil {
-		return err
-	}
-	unlock, err := lockGame(data)
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	installed = detectComponents(data)
-
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	var waitForRetry func() error
 	if *interactive {
-		go func() {
-			_, _ = io.Copy(io.Discard, os.Stdin)
-			cancel()
-		}()
+		waitForRetry = setupRetryControl(ctx, cancel, os.Stdin)
 	}
 
 	_ = emit(setupEvent{Type: "overall", Total: 2})
-	var packages map[string][]byte
-	var keep map[string]bool
-	removeCleanup := func(name string) bool { return !keep[name] }
+	var cleanupChanges []setupFileChange
 	if len(wantedCleanup) > 0 || installed["cleanup"] {
 		_ = emit(setupEvent{Type: "step", Text: "Preparing SimCity Cleanup…"})
-		packages, keep, err = prepareCleanup(data, wantedCleanup, installed)
+		packages, keep, err := prepareCleanup(data, wantedCleanup, installed)
 		if err != nil {
 			return setupFieldError{"game", fmt.Errorf("Check the game archives for the selected Cleanup options. Hiding Cities of Tomorrow buildings requires the expansion.\n\n%w", err)}
 		}
-		if _, err := planChanges(data, packages, removeCleanup); err != nil {
+		cleanupChanges, err = planCleanupChanges(data, packages, func(name string) bool { return !keep[name] })
+		if err != nil {
 			return err
 		}
 	}
-	var changes [2]hdChange
+	var changes []setupFileChange
 	if *ui || len(wantedWorld) > 0 || installed["ui"] || installed["world"] || regularFile(filepath.Join(data, worldReceiptName)) {
-		*cache, err = setupCachePath(*cache, gamePath)
-		if err != nil {
-			return setupFieldError{"cache", err}
-		}
 		for _, field := range []struct{ id, path string }{{"ui-build", *uiBuild}, {"world-build", *worldBuild}} {
 			if field.path != "" && (!filepath.IsAbs(field.path) || insideGame(gamePath, field.path)) {
 				return setupFieldError{field.id, errors.New("Choose an absolute build folder outside the game installation.")}
 			}
 		}
-		unlockCache, err := lockSetupPath(filepath.Join(*cache, ".setup.lock"))
-		if err != nil {
+		hd := setupHD{data: data, game: gamePath, cacheOption: *cache,
+			runtime: setupRuntime{emit: emit, waitForRetry: waitForRetry}}
+		defer hd.closeCache()
+		plans := []func() ([]setupFileChange, error){
+			func() ([]setupFileChange, error) {
+				return hd.planWorld(ctx, wantedWorld, installed, *worldBuild, explicitWorldSets)
+			},
+			func() ([]setupFileChange, error) {
+				return hd.planUI(ctx, *ui, installed["ui"], *uiBuild)
+			},
+		}
+		for i, plan := range plans {
+			files, err := plan()
+			if errors.Is(err, errSetupBuildNeeded) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			changes = append(changes, files...)
+			plans[i] = nil
+		}
+		known := append(append([]setupFileChange(nil), changes...), cleanupChanges...)
+		if err := hd.generateBuilds(ctx, known); err != nil {
 			return err
 		}
-		defer unlockCache()
-		scratch, err := os.MkdirTemp(*cache, ".setup-build-")
-		if err != nil {
-			return err
-		}
-		defer os.RemoveAll(scratch)
-		hd := setupHD{game: gamePath, data: data, cache: *cache, scratch: scratch,
-			runtime: setupRuntime{dependencies: filepath.Join(*cache, "SetupDependencies"), scripts: filepath.Join(scratch, "scripts"), emit: emit}}
-		changes[0], err = hd.planWorld(ctx, wantedWorld, installed, *worldBuild, explicitWorldSets)
-		if err == nil {
-			changes[1], err = hd.planUI(ctx, *ui, installed["ui"], *uiBuild)
-		}
-		if err != nil {
-			return err
-		}
-		for _, change := range changes {
-			if change.preflight != nil {
-				if err := change.preflight(ctx); err != nil {
+		for _, plan := range plans {
+			if plan != nil {
+				files, err := plan()
+				if err != nil {
 					return err
 				}
+				changes = append(changes, files...)
 			}
 		}
 	}
+	changes = append(changes, cleanupChanges...)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := requireClosed(); err != nil {
-		return err
-	}
 	_ = emit(setupEvent{Type: "overall", Value: 1, Total: 2})
-	// Once writes start, finish each component before reacting to the window closing.
-	for _, change := range changes {
-		if change.apply != nil {
-			if err := change.apply(); err != nil {
-				return err
-			}
-		}
-	}
-	if packages != nil {
-		_ = emit(setupEvent{Type: "step", Text: "Applying SimCity Cleanup selection…"})
-		if err := applyCleanup(data, packages, removeCleanup, os.Stderr); err != nil {
-			return err
-		}
+	_ = emit(setupEvent{Type: "step", Text: "Staging and applying game packages…"})
+	if err := applySetupFiles(ctx, data, changes); err != nil {
+		return err
 	}
 	installed = detectComponents(data)
 	_ = emit(setupEvent{Type: "overall", Value: 2, Total: 2})
 	return report()
+}
+
+// Keep reading during preparation so EOF can cancel an active download or build.
+func setupRetryControl(ctx context.Context, cancel context.CancelFunc, input io.Reader) func() error {
+	retry := make(chan struct{}, 1)
+	go func() {
+		defer cancel()
+		scanner := bufio.NewScanner(input)
+		for scanner.Scan() {
+			if strings.TrimSpace(scanner.Text()) == "retry" {
+				select {
+				case retry <- struct{}{}:
+				default:
+				}
+			}
+		}
+	}()
+	return func() error {
+		select {
+		case <-ctx.Done():
+		case <-retry:
+		}
+		return ctx.Err()
+	}
 }
 
 func insideGame(game, candidate string) bool {
@@ -246,7 +275,7 @@ func insideGame(game, candidate string) bool {
 	return err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator))
 }
 
-func setupCachePath(cache, game string) (string, error) {
+func setupCacheLocation(cache string) (string, error) {
 	if cache == "" {
 		base := os.Getenv("SETUP_EXE_DIR")
 		if base == "" {
@@ -258,13 +287,21 @@ func setupCachePath(cache, game string) (string, error) {
 		}
 		cache = filepath.Join(base, "SimCity2013Cache")
 	}
+	return cache, nil
+}
+
+func setupCachePath(cache, game string) (string, error) {
+	cache, err := setupCacheLocation(cache)
+	if err != nil {
+		return "", err
+	}
 	if !filepath.IsAbs(cache) || insideGame(game, cache) {
 		return "", errors.New("Choose an absolute texture cache path outside the game installation.")
 	}
 	if err := os.MkdirAll(cache, 0755); err != nil {
 		return "", err
 	}
-	cache, err := filepath.EvalSymlinks(cache)
+	cache, err = filepath.EvalSymlinks(cache)
 	if err != nil {
 		return "", err
 	}
@@ -272,4 +309,16 @@ func setupCachePath(cache, game string) (string, error) {
 		return "", errors.New("Choose a texture cache outside the game installation.")
 	}
 	return cache, nil
+}
+
+type setupContextReader struct {
+	ctx context.Context
+	io.Reader
+}
+
+func (r setupContextReader) Read(data []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.Reader.Read(data)
 }
