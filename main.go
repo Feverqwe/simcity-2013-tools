@@ -31,7 +31,7 @@ var sponsoredIDs = []resourceID{
 	{property, 0x56f0c900, 0x59f58f96}, {property, 0x56f0c900, 0x83b7f016},
 }
 
-func build(dataDir string) (map[string][]byte, error) {
+func buildExpansionCleanup(dataDir string) (map[string][]byte, error) {
 	ep1, err := readPackage(filepath.Join(dataDir, ep1File), func(id resourceID) bool {
 		return id == ep1LoaderID || (id.kind == property && id.group&0xffff == 0xc900)
 	})
@@ -60,6 +60,13 @@ func build(dataDir string) (map[string][]byte, error) {
 		return nil, fmt.Errorf("no Cities of Tomorrow menu entries found")
 	}
 
+	return map[string][]byte{
+		expansionMenuMod: writePackage(menu),
+		ep1BindingsMod:   writePackage(resources{ep1LoaderID: unbound}),
+	}, nil
+}
+
+func buildSponsoredCleanup(dataDir string) ([]byte, error) {
 	sponsored, err := readPackage(filepath.Join(dataDir, sponsoredFile), func(id resourceID) bool {
 		for _, candidate := range sponsoredIDs {
 			if id == candidate {
@@ -82,27 +89,7 @@ func build(dataDir string) (map[string][]byte, error) {
 		sponsored[id] = updated
 	}
 
-	intro, err := skipIntroPackage(dataDir)
-	if err != nil {
-		return nil, err
-	}
-	buildingInfo, err := buildingInfoPackage(dataDir)
-	if err != nil {
-		return nil, err
-	}
-	thoughtBubbles, err := thoughtBubblePackage(dataDir)
-	if err != nil {
-		return nil, err
-	}
-
-	return map[string][]byte{
-		startupMod:                        intro,
-		buildingInfoMod:                   buildingInfo,
-		thoughtBubbleMod:                  thoughtBubbles,
-		"000_Codex_EP1_Menu_Test.package": writePackage(menu),
-		ep1BindingsMod:                    writePackage(resources{ep1LoaderID: unbound}),
-		sponsoredMod:                      writePackage(sponsored),
-	}, nil
+	return writePackage(sponsored), nil
 }
 
 type change struct {
@@ -117,7 +104,7 @@ const legacyLogoHash = "37cc97ee766ade2d1690a855045977893275e5e60f2fbf0995ea8f17
 const sponsoredMod = "000_Codex_Sponsored_Buildings.package"
 const legacySponsoredHash = "b8371e6c0cd36568328975bebbbb78090998ba03ac0dd7b5b63f62ef76307cda"
 
-func planChanges(dataDir string, packages map[string][]byte, remove bool) ([]change, error) {
+func planChanges(dataDir string, packages map[string][]byte, remove func(string) bool) ([]change, error) {
 	var changes []change
 	for _, name := range sortedNames(packages) {
 		path := filepath.Join(dataDir, name)
@@ -130,32 +117,30 @@ func planChanges(dataDir string, packages map[string][]byte, remove bool) ([]cha
 			if !legacy && !bytes.Equal(content, packages[name]) {
 				return nil, fmt.Errorf("existing file differs from this mod: %s", path)
 			}
-			if remove || legacy {
+			if remove(name) || legacy {
 				changes = append(changes, change{path: path, original: content, remove: true})
 			}
-			if legacy && !remove {
+			if legacy && !remove(name) {
 				changes = append(changes, change{path: path})
 			}
 		case errors.Is(err, os.ErrNotExist):
-			if !remove {
+			if !remove(name) {
 				changes = append(changes, change{path: path})
 			}
 		default:
 			return nil, err
 		}
 	}
-	for _, legacy := range []struct{ name, hash string }{
-		{"000_Codex_EP1_No_Balloons.package", "3e09454954aa2a06a95d5a490c0f330df9e45951c5a9d6cab6f8897021fe1762"},
-		{"000_Codex_EP1_Unbind_Test.package", "524ee1773176bf0a12fda51c53011fe2846ecd9dc0496aa8661e565705acf3dc"},
-		{filepath.Join("Locale", "ru-ru", "000_Codex_EP1_Russian_Thoughts.package"), "0abd2b4f2d9b1108253776a03c89e1f7e036101bf1e62bb71098adfde61d7d69"},
-	} {
-		path := filepath.Join(dataDir, legacy.name)
-		old, err := os.ReadFile(path)
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return nil, err
-		}
-		if err == nil && fmt.Sprintf("%x", sha256.Sum256(old)) == legacy.hash {
-			changes = append(changes, change{path: path, original: old, remove: true})
+	if _, included := packages[ep1BindingsMod]; included {
+		for _, legacy := range legacyExpansionPackages {
+			path := filepath.Join(dataDir, legacy.name)
+			old, err := os.ReadFile(path)
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				return nil, err
+			}
+			if err == nil && fmt.Sprintf("%x", sha256.Sum256(old)) == legacy.hash {
+				changes = append(changes, change{path: path, original: old, remove: true})
+			}
 		}
 	}
 	return changes, nil
@@ -170,10 +155,10 @@ func apply(dataDir string, packages map[string][]byte, remove bool, output io.Wr
 		return err
 	}
 	defer unlock()
-	return applyCleanup(dataDir, packages, remove, output)
+	return applyCleanup(dataDir, packages, func(string) bool { return remove }, output)
 }
 
-func applyCleanup(dataDir string, packages map[string][]byte, remove bool, output io.Writer) error {
+func applyCleanup(dataDir string, packages map[string][]byte, remove func(string) bool, output io.Writer) error {
 	changes, err := planChanges(dataDir, packages, remove)
 	if err != nil {
 		return err

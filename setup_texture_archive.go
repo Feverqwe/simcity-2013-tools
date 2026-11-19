@@ -26,9 +26,9 @@ type textureImageFolder struct {
 }
 
 var textureImageFolders = []textureImageFolder{
-	{"world", "UHD world textures", "UpscaledImages", ".png"},
-	{"ui", "UHD interface textures", "InterfaceTextures", ".webp"},
-	{"world-illustrations", "UHD world illustrations", "world/world-illustration-v1", ".png"},
+	{"ui", "Interface textures", "InterfaceTextures", ".webp"},
+	{"world-illustrations", "3D world textures", "world/world-illustration-v1", ".png"},
+	{"world", "Original upscaled PNGs", "UpscaledImages", ".png"},
 }
 
 type setupTextureGroup struct {

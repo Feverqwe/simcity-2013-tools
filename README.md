@@ -1,18 +1,18 @@
 # SimCity 2013 Tools
 
-SimCity 2013 Tools provides SimCity Cleanup, optional UHD interface and world textures, and a command for changing the UI scale. See the notes for your release to check which features are available.
+SimCity 2013 Tools provides SimCity Cleanup, optional higher-resolution interface and world textures, and a command for changing the UI scale. See the notes for your release to check which features are available.
 
 ## Windows setup
 
 Close SimCity and open `SimCity2013-Setup.exe` if it is available in the [release downloads](https://github.com/Feverqwe/simcity-2013-tools/releases). For releases without Setup, use the [Cleanup command](#simcity-cleanup) and the [manual texture builder](#hd-textures), or [build Setup from source](installer/README.md).
 
-Setup detects a registered EA app installation. If needed, select the game folder containing `SimCityData` under **Advanced options**. SimCity Cleanup requires Cities of Tomorrow.
+Setup detects a registered EA app installation. If needed, select the game folder containing `SimCityData` under **Advanced options**. Hiding Cities of Tomorrow content requires the expansion.
 
-Choose the components and select **Install**. The UHD options build 2× textures from your game files. Setup downloads the tools and model as needed and keeps the texture cache next to the EXE by default. The first World build can take several hours. Under **Advanced options**, you can choose a different cache or supply completed UI and World builds.
+Choose the options you want under **SimCity Cleanup**, **Interface textures (2×)** and **3D world textures (2×)**, then select **Install**. Setup builds only the selected options. It downloads the tools and model as needed, and keeps the texture cache next to the EXE by default. The first world texture build can take several hours. Under **Advanced options**, you can choose a different cache folder.
 
-To reuse upscaled textures on another PC, select **More actions → Export textures**, choose the texture groups and save a ZIP. In the other copy of Setup, select **More actions → Import textures** before installing UHD. Setup adds missing images to the selected cache and uses your local game files to build the mod packages.
+To reuse textures on another PC, select **More actions → Export textures** and save the groups you want to a ZIP. **Original upscaled PNGs** can be reused when building interface or world textures. In the other copy of Setup, select **More actions → Import textures** before installing. Setup adds missing images to the selected cache and uses your local game files to build the mod packages.
 
-Reopen Setup and choose **Apply changes** to update your component selection. To remove all installed components, choose **More actions → Remove mod…**. When removing a World mod installed separately, select the original build under **Advanced options** so Setup can verify the files and restore the original archives. Remove an installed UHD component before replacing it with a different prepared build.
+Reopen Setup to change your selection. Clear an installed option and choose **Apply changes** to remove it. To remove all components installed by Setup, choose **More actions → Remove mod…**. To remove a manually installed world mod, follow the [manual uninstall guide](ui-hd/README.md#install-and-remove-the-world-mod) using the original build folder.
 
 ## SimCity Cleanup
 

@@ -45,7 +45,7 @@ func (r *setupRuntime) prepare(ctx context.Context) error {
 	folder := filepath.Join(r.dependencies, "python-3.12.10")
 	executable := filepath.Join(folder, "python.exe")
 	if _, err := os.Stat(executable); errors.Is(err, os.ErrNotExist) {
-		r.step("Downloading Python for UHD setup…")
+		r.step("Downloading Python for texture processing…")
 		archive := filepath.Join(r.dependencies, "python-3.12.10.zip")
 		if err := downloadSetupFile(ctx, archive, pythonURL, pythonSHA, 32<<20); err != nil {
 			return err
@@ -59,7 +59,7 @@ func (r *setupRuntime) prepare(ctx context.Context) error {
 	r.python = executable
 	marker := filepath.Join(folder, "pillow-12.0.0.ready")
 	if _, err := os.Stat(marker); errors.Is(err, os.ErrNotExist) {
-		r.step("Installing the UHD image tools…")
+		r.step("Installing image processing tools…")
 		if err := r.pip(ctx, "https://pypi.org/simple", "Pillow==12.0.0"); err != nil {
 			return err
 		}
@@ -156,12 +156,10 @@ func (tail *setupOutputTail) Write(data []byte) (int, error) {
 	return len(data), nil
 }
 
-func (r *setupRuntime) prepareInference(ctx context.Context, device string) (string, error) {
-	if device == "auto" {
-		device = "cpu"
-		if _, err := os.Stat(filepath.Join(os.Getenv("SystemRoot"), "System32", "nvcuda.dll")); err == nil {
-			device = "cuda"
-		}
+func (r *setupRuntime) prepareInference(ctx context.Context) (string, error) {
+	device := "cpu"
+	if _, err := os.Stat(filepath.Join(os.Getenv("SystemRoot"), "System32", "nvcuda.dll")); err == nil {
+		device = "cuda"
 	}
 	index, build := "https://download.pytorch.org/whl/cpu", "cpu"
 	if device == "cuda" {

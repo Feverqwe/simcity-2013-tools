@@ -12,17 +12,21 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
 const uiPackage = "000_Codex_UI_IllustrationJaNai.package"
 const worldBackup = ".before-world-hd.bak"
+const worldReceiptName = ".simcity-2013-world.json"
 
 var worldPackages = map[string]string{
 	"rw4": "000_Codex_World_RW4.package", "l8": "000_Codex_World_L8.package",
 	"decals": "000_Codex_World_Decals.package", "raster": "000_Codex_World_Raster.package",
 	"cubemaps": "000_Codex_World_Cubemaps.package",
 }
+
+var worldSets = append([]string{"conflicts"}, slices.Sorted(maps.Keys(worldPackages))...)
 
 type worldReceipt struct {
 	Overlays map[string]string         `json:"overlays"`
@@ -35,10 +39,10 @@ type archiveReceipt struct {
 }
 
 type setupHD struct {
-	game, data, cache, scratch, device string
-	inputKey, inputs                   string
-	archives                           []sourceArchive
-	runtime                            setupRuntime
+	game, data, cache, scratch string
+	inputKey, inputs           string
+	archives                   []sourceArchive
+	runtime                    setupRuntime
 }
 
 func setupHash(path string) (string, error) {
@@ -94,18 +98,19 @@ func regularFile(path string) bool {
 }
 
 func detectComponents(data string) map[string]bool {
-	cleanup := false
-	for _, name := range []string{startupMod, ep1BindingsMod, sponsoredMod, buildingInfoMod,
-		thoughtBubbleMod, "000_Codex_EP1_Menu_Test.package", "000_Codex_EP1_No_Balloons.package",
-		"000_Codex_EP1_Unbind_Test.package", filepath.Join("Locale", "ru-ru", "000_Codex_EP1_Russian_Thoughts.package")} {
-		cleanup = cleanup || regularFile(filepath.Join(data, name))
+	options := map[string]bool{"cleanup": false, "world": false, "ui": regularFile(filepath.Join(data, uiPackage))}
+	for _, part := range cleanupParts {
+		options[part.id] = part.installed(data)
+		options["cleanup"] = options["cleanup"] || options[part.id]
 	}
-	world := false
-	for _, name := range worldPackages {
-		world = world || regularFile(filepath.Join(data, name))
+	for name, file := range worldPackages {
+		options["world-"+name] = regularFile(filepath.Join(data, file))
+		options["world"] = options["world"] || options["world-"+name]
 	}
 	backups, _ := filepath.Glob(filepath.Join(data, "*"+worldBackup))
-	return map[string]bool{"cleanup": cleanup, "ui": regularFile(filepath.Join(data, uiPackage)), "world": world || len(backups) != 0}
+	options["world-conflicts"] = len(backups) != 0
+	options["world"] = options["world"] || options["world-conflicts"]
+	return options
 }
 
 type sourceArchive struct {
@@ -182,7 +187,7 @@ func (h *setupHD) stageInputs(ctx context.Context) error {
 	return nil
 }
 
-func (h *setupHD) prepareBuild(ctx context.Context, component string) (string, error) {
+func (h *setupHD) prepareBuild(ctx context.Context, component string, sets ...string) (string, error) {
 	if err := h.resolveInputs(ctx); err != nil {
 		return "", err
 	}
@@ -193,6 +198,10 @@ func (h *setupHD) prepareBuild(ctx context.Context, component string) (string, e
 		target = filepath.Join(root, uiPackage)
 		marker = target
 	}
+	if len(sets) > 0 && len(sets) < len(worldSets) && !regularFile(marker) {
+		target = filepath.Join(root, "world-"+strings.Join(sets, "-"))
+		marker = filepath.Join(target, "install.json")
+	}
 	if regularFile(marker) {
 		return target, nil
 	}
@@ -202,51 +211,55 @@ func (h *setupHD) prepareBuild(ctx context.Context, component string) (string, e
 	if err := h.runtime.prepare(ctx); err != nil {
 		return "", err
 	}
-	h.runtime.step("Preparing UHD " + component + " textures from the cache…")
+	h.runtime.step("Preparing " + component + " textures from the cache…")
 	args := []string{component, "--game", h.inputs, "--cache", h.cache, "--output", target,
 		"--weights", filepath.Join(h.runtime.dependencies, modelZIP)}
+	if len(sets) > 0 {
+		args = append(args, "--sets")
+		args = append(args, sets...)
+	}
 	err := h.runtime.script(ctx, "build.py", append(args, "--cached-only")...)
 	var commandError *exec.ExitError
 	if errors.As(err, &commandError) && commandError.ExitCode() == 3 {
-		device, err := h.runtime.prepareInference(ctx, h.device)
+		device, err := h.runtime.prepareInference(ctx)
 		if err != nil {
 			return "", err
 		}
-		h.runtime.step("Upscaling UHD " + component + " textures…")
+		h.runtime.step("Upscaling " + component + " textures…")
 		return target, h.runtime.script(ctx, "build.py", append(args, "--device", device)...)
 	}
 	return target, err
 }
 
-func readWorldReceipt(path string) (worldReceipt, []byte, error) {
+func readWorldReceipt(path string) (worldReceipt, error) {
 	var manifest worldReceipt
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return manifest, nil, err
+		return manifest, err
 	}
 	if err := json.Unmarshal(data, &manifest); err != nil {
-		return manifest, nil, err
+		return manifest, err
 	}
 	if len(manifest.Archives)+len(manifest.Overlays) == 0 {
-		return manifest, nil, fmt.Errorf("no World sets in %s", path)
+		return manifest, fmt.Errorf("no World sets in %s", path)
 	}
 	for name, hash := range manifest.Archives {
 		if !validSetupHash(hash.Original) || !validSetupHash(hash.Patched) || hash.Original == hash.Patched {
-			return manifest, nil, fmt.Errorf("invalid World archive checksums for %s", name)
+			return manifest, fmt.Errorf("invalid World archive checksums for %s", name)
 		}
 		if !filepath.IsLocal(name) || filepath.Base(name) != name || !strings.HasPrefix(name, "SimCity") || !strings.HasSuffix(name, ".package") {
-			return manifest, nil, fmt.Errorf("unexpected World archive name %q", name)
+			return manifest, fmt.Errorf("unexpected World archive name %q", name)
 		}
 	}
 	for name, hash := range manifest.Overlays {
 		if !validSetupHash(hash) {
-			return manifest, nil, fmt.Errorf("invalid World overlay checksum for %s", name)
+			return manifest, fmt.Errorf("invalid World overlay checksum for %s", name)
 		}
 		if worldPackages[name] == "" {
-			return manifest, nil, fmt.Errorf("unknown World set %q", name)
+			return manifest, fmt.Errorf("unknown World set %q", name)
 		}
 	}
-	return manifest, data, nil
+	return manifest, nil
 }
 
 func validSetupHash(hash string) bool {
@@ -276,80 +289,176 @@ type hdChange struct {
 	apply     func() error
 }
 
-func (h *setupHD) planWorld(ctx context.Context, enabled, present bool, prepared string) (hdChange, error) {
-	receipt := filepath.Join(h.data, ".simcity-2013-world.json")
-	old, oldData, err := readWorldReceipt(receipt)
+func (m worldReceipt) sets() []string {
+	names := slices.Sorted(maps.Keys(m.Overlays))
+	if len(m.Archives) > 0 {
+		names = append(names, "conflicts")
+	}
+	return names
+}
+
+func (m worldReceipt) selectSets(selected map[string]bool, keep bool) worldReceipt {
+	result := worldReceipt{Overlays: map[string]string{}, Archives: map[string]archiveReceipt{}}
+	for name, hash := range m.Overlays {
+		if selected[name] == keep {
+			result.Overlays[name] = hash
+		}
+	}
+	if selected["conflicts"] == keep {
+		maps.Copy(result.Archives, m.Archives)
+	}
+	return result
+}
+
+func writeWorldReceipt(path string, manifest worldReceipt) error {
+	data, err := json.MarshalIndent(manifest, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeSetupBytes(path, append(data, '\n'))
+}
+
+func (h *setupHD) planWorld(ctx context.Context, wanted, installed map[string]bool, prepared string, explicitSets bool) (hdChange, error) {
+	receipt := filepath.Join(h.data, worldReceiptName)
+	old, err := readWorldReceipt(receipt)
 	registered := err == nil
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if !registered && !errors.Is(err, os.ErrNotExist) {
 		return hdChange{}, err
 	}
-	if !enabled && !present {
-		return hdChange{}, nil
+
+	if !registered && installed["world"] {
+		if prepared == "" {
+			if len(wanted) > 0 && (!explicitSets || slices.Equal(slices.Sorted(maps.Keys(wanted)), installedWorldSets(installed))) {
+				return hdChange{}, nil
+			}
+			return hdChange{}, setupFieldError{"world-build", errors.New("To change a manually installed world mod, use install-world.py with the original build folder.")}
+		}
+		manifest, err := readWorldReceipt(filepath.Join(prepared, "install.json"))
+		if err != nil {
+			return hdChange{}, setupFieldError{"world-build", err}
+		}
+		present := make(map[string]bool)
+		for _, name := range installedWorldSets(installed) {
+			present[name] = true
+		}
+		old = manifest.selectSets(present, true)
+		if len(old.sets()) != len(present) {
+			return hdChange{}, setupFieldError{"world-build", errors.New("The supplied build does not cover all installed world texture sets.")}
+		}
 	}
-	if enabled && present && prepared == "" && (!registered || old.installed(h.data)) {
-		return hdChange{}, nil
+
+	desired := old.selectSets(wanted, true)
+	removed := old.selectSets(wanted, false)
+	if registered {
+		owned := make(map[string]bool)
+		for _, name := range old.sets() {
+			owned[name] = true
+		}
+		for _, name := range installedWorldSets(installed) {
+			if !owned[name] && !wanted[name] {
+				return hdChange{}, errors.New("A world texture set was installed manually. Use install-world.py with its original build folder to remove it.")
+			}
+		}
 	}
-	mode := "install"
-	folder := prepared
-	var manifest []byte
-	if !enabled {
-		mode = "uninstall"
-		if registered {
-			folder = filepath.Join(h.scratch, "world-receipt")
-			if err := writeSetupBytes(filepath.Join(folder, "install.json"), oldData); err != nil {
+	var installArgs []string
+	if len(wanted) > 0 && (prepared != "" || len(desired.sets()) != len(wanted) || !desired.installed(h.data)) {
+		installFolder := prepared
+		if installFolder == "" {
+			installFolder, err = h.prepareBuild(ctx, "world", slices.Sorted(maps.Keys(wanted))...)
+			if err != nil {
 				return hdChange{}, err
 			}
-		} else if folder == "" {
-			return hdChange{}, setupFieldError{"world-build", errors.New("Select the World build used for this installation so setup can verify and restore the archives.")}
 		}
-	} else if folder == "" {
-		folder, err = h.prepareBuild(ctx, "world")
+		incoming, err := readWorldReceipt(filepath.Join(installFolder, "install.json"))
 		if err != nil {
 			return hdChange{}, err
 		}
+		desired = incoming.selectSets(wanted, true)
+		if len(desired.sets()) == 0 {
+			return hdChange{}, errors.New("The build has none of the selected world texture sets.")
+		}
+		installArgs = []string{"install", "--game", h.game, "--build", installFolder, "--sets"}
+		installArgs = append(installArgs, desired.sets()...)
+		for name, hash := range desired.Overlays {
+			if previous, ok := old.Overlays[name]; ok && previous != hash {
+				return hdChange{}, errors.New("Remove the installed world texture set before replacing it with a different build.")
+			}
+		}
+		if len(old.Archives) > 0 && len(desired.Archives) > 0 && !maps.Equal(old.Archives, desired.Archives) {
+			return hdChange{}, errors.New("Remove the installed shared world textures before replacing them with a different build.")
+		}
+		// A build may omit a selected set when it contains no supported resources.
+		// Keep any already-installed selected set that the new build omits.
+		maps.Copy(desired.Overlays, old.selectSets(wanted, true).Overlays)
+		if wanted["conflicts"] && len(desired.Archives) == 0 {
+			maps.Copy(desired.Archives, old.Archives)
+		}
 	}
-	if enabled {
-		incoming, data, err := readWorldReceipt(filepath.Join(folder, "install.json"))
-		if err != nil {
+
+	var removeArgs []string
+	if len(removed.sets()) > 0 {
+		folder := filepath.Join(h.scratch, "world-receipt")
+		if err := writeWorldReceipt(filepath.Join(folder, "install.json"), removed); err != nil {
 			return hdChange{}, err
 		}
-		if registered && present && (!maps.Equal(old.Archives, incoming.Archives) || !maps.Equal(old.Overlays, incoming.Overlays)) {
-			return hdChange{}, errors.New("The selected World build differs from the installed build. Remove the installed World component before replacing it.")
-		}
-		manifest = data
+		removeArgs = []string{"uninstall", "--game", h.game, "--build", folder}
 	}
+	if len(removeArgs)+len(installArgs) == 0 {
+		return hdChange{}, nil
+	}
+
 	if err := h.runtime.prepare(ctx); err != nil {
 		return hdChange{}, err
 	}
-	args := []string{mode, "--game", h.game, "--build", folder}
+	pending := old.selectSets(wanted, true)
+	maps.Copy(pending.Overlays, removed.Overlays)
+	maps.Copy(pending.Overlays, desired.Overlays)
+	maps.Copy(pending.Archives, removed.Archives)
+	maps.Copy(pending.Archives, desired.Archives)
 	return hdChange{
 		preflight: func(ctx context.Context) error {
-			err := h.runtime.script(ctx, "install-world.py", append(args, "--validate")...)
-			if err != nil && prepared != "" && !errors.Is(err, context.Canceled) {
-				return setupFieldError{"world-build", err}
-			}
-			return err
-		},
-		apply: func() error {
-			if enabled {
-				h.runtime.step("Installing UHD world textures…")
-			} else {
-				h.runtime.step("Removing UHD world textures…")
-			}
-			if enabled {
-				if err := writeSetupBytes(receipt, manifest); err != nil {
-					return err
+			for _, args := range [][]string{removeArgs, installArgs} {
+				if len(args) > 0 {
+					if err := h.runtime.script(ctx, "install-world.py", append(slices.Clone(args), "--validate")...); err != nil {
+						return err
+					}
 				}
-			}
-			if err := h.runtime.script(context.Background(), "install-world.py", args...); err != nil {
-				return err
-			}
-			if !enabled && registered {
-				return os.Remove(receipt)
 			}
 			return nil
 		},
+		apply: func() error {
+			// Record both sides of the change before writing game files so a retry can verify them.
+			if err := writeWorldReceipt(receipt, pending); err != nil {
+				return err
+			}
+			if len(removeArgs) > 0 {
+				h.runtime.step("Removing world textures…")
+				if err := h.runtime.script(context.Background(), "install-world.py", removeArgs...); err != nil {
+					return err
+				}
+			}
+			if len(installArgs) > 0 {
+				h.runtime.step("Installing world textures…")
+				if err := h.runtime.script(context.Background(), "install-world.py", installArgs...); err != nil {
+					return err
+				}
+			}
+			if len(desired.sets()) == 0 {
+				return os.Remove(receipt)
+			}
+			return writeWorldReceipt(receipt, desired)
+		},
 	}, nil
+}
+
+func installedWorldSets(installed map[string]bool) []string {
+	var names []string
+	for _, name := range worldSets {
+		if installed["world-"+name] {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 func verifyInterface(path string) error {
@@ -379,7 +488,7 @@ func verifyInterface(path string) error {
 		return err
 	}
 	if unexpected || len(expected) != 0 {
-		return fmt.Errorf("not a complete UHD interface package: %s", path)
+		return fmt.Errorf("incomplete interface texture package: %s", path)
 	}
 	return nil
 }
@@ -400,7 +509,7 @@ func (h *setupHD) planUI(ctx context.Context, enabled, present bool, prepared st
 		expected, err := os.ReadFile(receipt)
 		switch {
 		case err == nil && strings.TrimSpace(string(expected)) != current:
-			return hdChange{}, fmt.Errorf("the installed UHD interface package differs from its receipt: %s", target)
+			return hdChange{}, fmt.Errorf("the installed interface package differs from its receipt: %s", target)
 		case errors.Is(err, os.ErrNotExist):
 			if err := verifyInterface(target); err != nil {
 				return hdChange{}, err
@@ -414,12 +523,12 @@ func (h *setupHD) planUI(ctx context.Context, enabled, present bool, prepared st
 	}
 	if !enabled {
 		return hdChange{apply: func() error {
-			h.runtime.step("Removing UHD interface textures…")
+			h.runtime.step("Removing interface textures…")
 			if err := requireClosed(); err != nil {
 				return err
 			}
 			if actual, err := setupHash(target); err != nil || actual != current {
-				return fmt.Errorf("the UHD interface package changed before removal: %s", target)
+				return fmt.Errorf("the interface package changed before removal: %s", target)
 			}
 			if err := os.Remove(target); err != nil {
 				return err
@@ -447,10 +556,10 @@ func (h *setupHD) planUI(ctx context.Context, enabled, present bool, prepared st
 		return hdChange{}, err
 	}
 	if present && current != expected {
-		return hdChange{}, errors.New("The prepared UHD interface package differs from the installed package. Remove the installed interface component before replacing it.")
+		return hdChange{}, errors.New("The prepared interface package differs from the installed package. Remove the installed interface component before replacing it.")
 	}
 	return hdChange{apply: func() error {
-		h.runtime.step("Installing UHD interface textures…")
+		h.runtime.step("Installing interface textures…")
 		if err := requireClosed(); err != nil {
 			return err
 		}
@@ -467,7 +576,7 @@ func (h *setupHD) planUI(ctx context.Context, enabled, present bool, prepared st
 			return err
 		}
 		if actual, err := setupHash(staged); err != nil || actual != expected {
-			return fmt.Errorf("the UHD interface package changed while copying: %s", source)
+			return fmt.Errorf("the interface package changed while copying: %s", source)
 		}
 		if err := os.Link(staged, target); err != nil {
 			return err

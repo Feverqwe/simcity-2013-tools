@@ -629,9 +629,15 @@ public:
                 connect(box, &QCheckBox::toggled, this, [this] { updateDependencies(); });
             }
             if (config.value("showOptions").toBool()) {
-                visibleOptions = list;
                 rows->setContentsMargins(0, 0, 0, 0);
-                layout->addWidget(list);
+                auto *area = new OptionsArea;
+                area->setAccessibleName(tr("Components"));
+                area->setFrameShape(QFrame::NoFrame);
+                area->setWidgetResizable(true);
+                area->setMinimumHeight(120);
+                area->setWidget(list);
+                visibleOptions = area;
+                layout->addWidget(area, 1);
             } else {
                 form->addRow(list);
             }

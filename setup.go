@@ -68,7 +68,14 @@ func setupCommand(args []string, emit func(any) error) error {
 	cleanup := flags.Bool("cleanup", true, "install SimCity Cleanup")
 	ui := flags.Bool("ui", false, "install UHD interface textures")
 	world := flags.Bool("world", false, "install UHD world textures")
-	device := flags.String("device", "auto", "upscaling device: auto, cuda or cpu")
+	cleanupFlags := make(map[string]*bool)
+	for _, part := range cleanupParts {
+		cleanupFlags[part.id] = flags.Bool(part.id, true, "include this Cleanup option")
+	}
+	worldFlags := make(map[string]*bool)
+	for _, name := range worldSets {
+		worldFlags[name] = flags.Bool("world-"+name, true, "include this world texture set")
+	}
 	interactive := flags.Bool("interactive", false, "pause preparations when the control pipe closes")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
@@ -76,6 +83,13 @@ func setupCommand(args []string, emit func(any) error) error {
 	if flags.NArg() != 0 {
 		return fmt.Errorf("unexpected argument %q", flags.Arg(0))
 	}
+	explicitWorldSets := false
+	flags.Visit(func(f *flag.Flag) {
+		name, prefixed := strings.CutPrefix(f.Name, "world-")
+		if prefixed && worldFlags[name] != nil {
+			explicitWorldSets = true
+		}
+	})
 	if command == "inspect" && *game == "" {
 		*game = findGame()
 		if *game == "" {
@@ -111,7 +125,19 @@ func setupCommand(args []string, emit func(any) error) error {
 	if command == "remove" {
 		*cleanup, *ui, *world = false, false, false
 	}
-	if command == "install" && !*cleanup && !*ui && !*world {
+	wantedCleanup := make(map[string]bool)
+	for name, selected := range cleanupFlags {
+		if *cleanup && *selected {
+			wantedCleanup[name] = true
+		}
+	}
+	wantedWorld := make(map[string]bool)
+	for name, selected := range worldFlags {
+		if *world && *selected {
+			wantedWorld[name] = true
+		}
+	}
+	if command == "install" && len(wantedCleanup) == 0 && !*ui && len(wantedWorld) == 0 {
 		return errors.New("Select at least one component to install.")
 	}
 	if err := requireClosed(); err != nil {
@@ -135,21 +161,20 @@ func setupCommand(args []string, emit func(any) error) error {
 
 	_ = emit(setupEvent{Type: "overall", Total: 2})
 	var packages map[string][]byte
-	if *cleanup || installed["cleanup"] {
+	var keep map[string]bool
+	removeCleanup := func(name string) bool { return !keep[name] }
+	if len(wantedCleanup) > 0 || installed["cleanup"] {
 		_ = emit(setupEvent{Type: "step", Text: "Preparing SimCity Cleanup…"})
-		packages, err = build(data)
+		packages, keep, err = prepareCleanup(data, wantedCleanup, installed)
 		if err != nil {
-			return setupFieldError{"game", fmt.Errorf("Cleanup requires the original game archives and Cities of Tomorrow.\n\n%w", err)}
+			return setupFieldError{"game", fmt.Errorf("Check the game archives for the selected Cleanup options. Hiding Cities of Tomorrow buildings requires the expansion.\n\n%w", err)}
 		}
-		if _, err := planChanges(data, packages, !*cleanup); err != nil {
+		if _, err := planChanges(data, packages, removeCleanup); err != nil {
 			return err
 		}
 	}
 	var changes [2]hdChange
-	if *ui || *world || installed["ui"] || installed["world"] {
-		if *device != "auto" && *device != "cuda" && *device != "cpu" {
-			return errors.New("Choose automatic, CUDA or CPU upscaling.")
-		}
+	if *ui || len(wantedWorld) > 0 || installed["ui"] || installed["world"] || regularFile(filepath.Join(data, worldReceiptName)) {
 		*cache, err = setupCachePath(*cache, gamePath)
 		if err != nil {
 			return setupFieldError{"cache", err}
@@ -169,9 +194,9 @@ func setupCommand(args []string, emit func(any) error) error {
 			return err
 		}
 		defer os.RemoveAll(scratch)
-		hd := setupHD{game: gamePath, data: data, cache: *cache, scratch: scratch, device: *device,
+		hd := setupHD{game: gamePath, data: data, cache: *cache, scratch: scratch,
 			runtime: setupRuntime{dependencies: filepath.Join(*cache, "SetupDependencies"), scripts: filepath.Join(scratch, "scripts"), emit: emit}}
-		changes[0], err = hd.planWorld(ctx, *world, installed["world"], *worldBuild)
+		changes[0], err = hd.planWorld(ctx, wantedWorld, installed, *worldBuild, explicitWorldSets)
 		if err == nil {
 			changes[1], err = hd.planUI(ctx, *ui, installed["ui"], *uiBuild)
 		}
@@ -203,7 +228,7 @@ func setupCommand(args []string, emit func(any) error) error {
 	}
 	if packages != nil {
 		_ = emit(setupEvent{Type: "step", Text: "Applying SimCity Cleanup selection…"})
-		if err := applyCleanup(data, packages, !*cleanup, os.Stderr); err != nil {
+		if err := applyCleanup(data, packages, removeCleanup, os.Stderr); err != nil {
 			return err
 		}
 	}

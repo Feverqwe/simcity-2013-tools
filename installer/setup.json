@@ -9,8 +9,8 @@
   "allowPause": true,
   "pausingText": "Pausing after the current safe step…",
   "removePrompt": "Remove the installed SimCity 2013 components? The texture cache will be kept.",
-  "readyText": "Choose the components to install. Close SimCity before continuing.",
-  "installedText": "Review your installed components and apply changes.",
+  "readyText": "Choose what to install. Setup applies only the selected options.",
+  "installedText": "Choose which options to keep. Clearing an installed option removes it.",
   "paths": [
     {
       "id": "game",
@@ -25,16 +25,6 @@
       "label": "Texture cache",
       "browse": "Select the texture cache",
       "default": "${SETUP_EXE_DIR}/SimCity2013Cache"
-    },
-    {
-      "id": "ui-build",
-      "label": "Prepared UI folder",
-      "browse": "Select a folder with the completed UHD interface package"
-    },
-    {
-      "id": "world-build",
-      "label": "Prepared World folder",
-      "browse": "Select a completed World build with install.json"
     }
   ],
   "backendArgs": [
@@ -47,33 +37,80 @@
       "default": true
     },
     {
+      "id": "cleanup-intro",
+      "label": "Skip the intro and restore the base-game logo and tips",
+      "requires": "cleanup",
+      "default": true
+    },
+    {
+      "id": "cleanup-expansion",
+      "label": "Hide Cities of Tomorrow buildings and disable its UI scripts",
+      "requires": "cleanup",
+      "default": true
+    },
+    {
+      "id": "cleanup-sponsored",
+      "label": "Hide sponsored buildings",
+      "requires": "cleanup",
+      "default": true
+    },
+    {
+      "id": "cleanup-bubbles",
+      "label": "Fix seams in resident speech bubbles",
+      "requires": "cleanup",
+      "default": true
+    },
+    {
+      "id": "cleanup-buildings",
+      "label": "Fix clinic details and water pollution warnings",
+      "requires": "cleanup",
+      "default": true
+    },
+    {
       "id": "ui",
-      "label": "UHD interface textures (2×)",
+      "label": "Interface textures (2×)",
       "default": true
     },
     {
       "id": "world",
-      "label": "UHD world textures (2×)",
+      "label": "3D world textures (2×)",
       "default": true
     },
     {
-      "id": "device",
-      "label": "Upscaling device",
-      "default": "auto",
-      "values": [
-        {
-          "value": "auto",
-          "label": "Automatic"
-        },
-        {
-          "value": "cuda",
-          "label": "NVIDIA CUDA"
-        },
-        {
-          "value": "cpu",
-          "label": "CPU"
-        }
-      ]
+      "id": "world-rw4",
+      "label": "3D model textures",
+      "requires": "world",
+      "default": true
+    },
+    {
+      "id": "world-decals",
+      "label": "Decals",
+      "requires": "world",
+      "default": true
+    },
+    {
+      "id": "world-cubemaps",
+      "label": "Environment maps",
+      "requires": "world",
+      "default": true
+    },
+    {
+      "id": "world-l8",
+      "label": "Grayscale maps",
+      "requires": "world",
+      "default": true
+    },
+    {
+      "id": "world-raster",
+      "label": "Other flat textures",
+      "requires": "world",
+      "default": true
+    },
+    {
+      "id": "world-conflicts",
+      "label": "Textures shared by multiple game archives",
+      "requires": "world",
+      "default": true
     }
   ],
   "showOptions": true,
