@@ -36,12 +36,16 @@ try {
     Invoke-Checked cmake @('--build', $build, '--config', 'Release', '--parallel')
     Invoke-Checked cmake @('--install', $build, '--config', 'Release', '--prefix', $stage)
     Invoke-Checked $deploy @('--release', '--no-translations',
-        '--skip-plugin-types', 'generic,imageformats,networkinformation,tls',
+        '--skip-plugin-types', 'generic,networkinformation,tls',
+        '--exclude-plugins', 'qgif,qico',
         '--no-system-d3d-compiler', '--no-system-dxc-compiler', '--no-opengl-sw',
         (Join-Path $stage 'qt/Setup-UI.exe'))
-    if (-not (Test-Path -LiteralPath (Join-Path $stage 'qt/platforms/qwindows.dll'))) {
-        throw 'The Qt Windows platform plugin was not deployed.'
+    foreach ($plugin in @('platforms/qwindows.dll', 'imageformats/qjpeg.dll')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $stage "qt/$plugin") -PathType Leaf)) {
+            throw "The Qt plugin $plugin was not deployed."
+        }
     }
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../assets/banner.jpg') -Destination $stage
     foreach ($file in @('setup.json', 'THIRD-PARTY.txt')) {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $stage
     }

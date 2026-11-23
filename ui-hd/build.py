@@ -10,7 +10,7 @@ from time import monotonic
 from PIL import Image, ImageChops, ImageFilter
 
 from refpack import refpack
-from texture_cache import InferenceRequired, TextureCache, temporary_output
+from texture_cache import ARCHIVE_SHA256, MODEL_SCALE, InferenceRequired, TextureCache, temporary_output
 from world import SETS
 
 PACKAGE_NAME = "000_Codex_UI_IllustrationJaNai.package"
@@ -71,12 +71,8 @@ def extract(package, records=None, kinds=()):
             yield row, raw
 
 
-def upscale_alpha(textures, alpha, size):
-    low, high = alpha.getextrema()
-    if low == high:
-        return Image.new("L", size, low)
-
-    generated = textures.render_rgb(alpha, size).convert("L")
+def constrain_alpha(alpha, generated):
+    size = generated.size
     nearest = Image.Resampling.NEAREST
     lower = alpha.filter(ImageFilter.MinFilter(3)).resize(size, nearest)
     upper = alpha.filter(ImageFilter.MaxFilter(3)).resize(size, nearest)
@@ -84,6 +80,66 @@ def upscale_alpha(textures, alpha, size):
     bounds = alpha.resize(size, nearest).getbbox()
     result = Image.new("L", size)
     result.paste(coverage.crop(bounds), bounds)
+    return result
+
+
+def alpha_weighted_rgb(rgb, alpha, output_alpha):
+    import numpy as np
+    from scipy.ndimage import maximum_filter, minimum_filter
+
+    size = output_alpha.size
+    resample = Image.Resampling.LANCZOS
+    coverage = np.asarray(alpha, dtype=np.float32)
+    # Halving with Lanczos uses up to 12 native pixels along each axis.
+    varying = minimum_filter(coverage, size=13)[::2, ::2] != maximum_filter(coverage, size=13)[::2, ::2]
+    denominator = np.asarray(Image.fromarray(coverage).resize(size, resample))
+    weighted = varying & (denominator > 0) & (np.asarray(output_alpha) != 0)
+    output = np.array(rgb.resize(size, resample))
+    source = np.asarray(rgb, dtype=np.float32)
+    for channel in range(3):
+        numerator = np.asarray(Image.fromarray(source[..., channel] * coverage).resize(size, resample))
+        values = numerator[weighted] / denominator[weighted]
+        output[..., channel][weighted] = np.clip(np.rint(values), 0, 255).astype(np.uint8)
+    image = Image.fromarray(output)
+    image.putalpha(output_alpha)
+    return image
+
+
+def render_weighted_png(textures, raw, source, source_alpha, size):
+    recipe = b"alpha-weighted-x2/v1\0" + bytes.fromhex(ARCHIVE_SHA256)
+    digest = sha256(recipe + raw).hexdigest()
+    cache = textures.root / "InterfaceTextures" / f"{digest}.webp"
+    if cache.is_file():
+        with Image.open(cache) as image:
+            if image.size != size or image.format != "WEBP":
+                raise ValueError(f"Invalid cached texture. Delete this file and retry: {cache}")
+            return image.convert("RGBA")
+
+    native_size = source.width * MODEL_SCALE, source.height * MODEL_SCALE
+    rgb = textures.render_rgb(source, native_size)
+    model_alpha = textures.render_rgb(source_alpha, native_size)
+    coverage = constrain_alpha(source_alpha, model_alpha.convert("L"))
+    final_alpha = constrain_alpha(source_alpha, model_alpha.resize(size, Image.Resampling.LANCZOS).convert("L"))
+    image = alpha_weighted_rgb(rgb, coverage, final_alpha)
+    textures.save_image(cache, image, "WEBP", lossless=True, method=1, exact=True)
+    return image
+
+
+def render_interface_base(textures, raw, source, source_alpha, size):
+    alpha = source_alpha.resize(size, Image.Resampling.LANCZOS)
+    digest = sha256(raw).hexdigest()
+    cache = textures.root / "InterfaceTextures" / f"{digest}.webp"
+    legacy = textures.root / digest[:24] / "illustration.webp"
+    cached = cache if cache.is_file() else legacy
+    if cached.is_file():
+        with Image.open(cached) as image:
+            result = image.convert("RGBA")
+        if result.size != size or ImageChops.difference(result.getchannel("A"), alpha).getbbox():
+            raise ValueError(f"Invalid cached texture. Delete this file and retry: {cached}")
+        return result
+
+    result = textures.render(source, size, alpha)
+    textures.save_image(cache, result, "WEBP", lossless=True, method=1)
     return result
 
 
@@ -156,26 +212,17 @@ def build(args):
                         source = original.convert("RGBA")
                     size = source.width * 2, source.height * 2
                     source_alpha = source.getchannel("A")
-                    alpha = source_alpha.resize(size, Image.Resampling.LANCZOS)
-                    digest = sha256(raw).hexdigest()
-                    cache = args.cache / "InterfaceTextures" / f"{digest}.webp"
-                    legacy = args.cache / digest[:24] / "illustration.webp"
-                    cached = cache if cache.is_file() else legacy
-                    if cached.is_file():
-                        with Image.open(cached) as image:
-                            result = image.convert("RGBA")
-                        if result.size != size or ImageChops.difference(result.getchannel("A"), alpha).getbbox():
-                            raise ValueError(f"Invalid cached texture. Delete this file and retry: {cached}")
+                    low, high = source_alpha.getextrema()
+                    if key[0] == 0x2F7D0004 and low != high:
+                        result = render_weighted_png(textures, raw, source, source_alpha, size)
                     else:
-                        result = textures.render(source, size, alpha)
-                        textures.save_image(cache, result, "WEBP", lossless=True, method=1)
+                        result = render_interface_base(textures, raw, source, source_alpha, size)
 
                     encoded = BytesIO()
                     if key[0] == 0x2F7D0004:
-                        result.putalpha(upscale_alpha(textures, source_alpha, size))
                         result = pad_transparent_edges(result)
                         result.save(encoded, "PNG", compress_level=3)
-                    elif key[0] == 0x3F8662EA and alpha.getextrema() == (255, 255):
+                    elif key[0] == 0x3F8662EA and low == high == 255:
                         result.convert("RGB").save(encoded, "JPEG", quality=96, subsampling=0)
                     else:
                         raise ValueError(f"Unsupported image resource: {row['name']}")

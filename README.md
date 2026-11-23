@@ -8,7 +8,7 @@ Close SimCity and open `SimCity2013-Setup.exe` if it is available in the [releas
 
 Setup detects a registered EA app installation. If needed, select the game folder containing `SimCityData` under **Advanced options**. Hiding Cities of Tomorrow content requires the expansion.
 
-Choose the options you want under **SimCity Cleanup**, **Interface textures (2×)** and **3D world textures (2×)**, then select **Install**. Setup builds only the selected options. It downloads the tools and model as needed, and keeps the texture cache next to the EXE by default. The first world texture build can take several hours. Under **Advanced options**, you can choose a different cache folder.
+Open **Advanced options** to choose Cleanup, interface and world texture components or a different cache folder. Hiding Cities of Tomorrow content is optional and starts unchecked. Setup downloads the tools and model as needed and keeps the texture cache next to the EXE by default. The first world texture build can take several hours.
 
 Setup checks available space for the game files and texture cache before preparing a build. If a download temporarily fails, choose **Retry** in the progress window to retry that download and reuse the files already prepared.
 

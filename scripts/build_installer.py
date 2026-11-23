@@ -54,7 +54,7 @@ def source_paths():
             or path.parent == Path('installer') and path.suffix == '.go'
         )
         builder = path.parent == Path('ui-hd') and path.name in hd_files
-        if backend or launcher or builder:
+        if backend or launcher or builder or path == Path('assets/banner.jpg'):
             source = ROOT / path
             if not source.is_symlink() and source.is_file():
                 yield path

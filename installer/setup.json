@@ -1,5 +1,7 @@
 {
   "product": "SimCity 2013 Tools",
+  "artwork": "banner.jpg",
+  "artworkHasTitle": true,
   "projectUrl": "https://github.com/Feverqwe/simcity-2013-tools",
   "projectLinkText": "GitHub",
   "textureArchives": true,
@@ -46,7 +48,7 @@
       "id": "cleanup-expansion",
       "label": "Hide Cities of Tomorrow buildings and disable its UI scripts",
       "requires": "cleanup",
-      "default": true
+      "default": false
     },
     {
       "id": "cleanup-sponsored",
@@ -113,7 +115,6 @@
       "default": true
     }
   ],
-  "showOptions": true,
   "interactive": true,
   "pausedText": "Setup paused. Resume to reuse the prepared textures."
 }

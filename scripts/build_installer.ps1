@@ -57,6 +57,10 @@ try {
         !(Test-Path -LiteralPath (Join-Path $unpacked 'qt/platforms/qwindows.dll') -PathType Leaf)) {
         throw 'The packaged installer did not contain the verified backend and Qt runtime.'
     }
+    if (!(Test-Path -LiteralPath (Join-Path $unpacked 'qt/imageformats/qjpeg.dll') -PathType Leaf) -or
+        (Get-FileHash -LiteralPath (Join-Path $unpacked 'banner.jpg')).Hash -cne (Get-FileHash -LiteralPath 'assets/banner.jpg').Hash) {
+        throw 'The packaged installer did not contain the verified banner and JPEG plugin.'
+    }
     $hash = (Get-FileHash -LiteralPath $setup).Hash.ToLowerInvariant()
     $target = Join-Path $root $name
     $staged = Join-Path $run 'publish.exe'

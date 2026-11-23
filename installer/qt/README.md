@@ -45,7 +45,8 @@ Automatic alongside fixed modes when the backend accepts `auto`. Provide a
 to accept a custom size.
 
 Set `artwork` and `icon` to image paths relative to the manifest for a
-branded header and window icon. Set `showOptions` to show component choices
+branded header and window icon. Set `artworkHasTitle` if the header image
+already includes the product title. Set `showOptions` to show component choices
 on the start screen. Set `removePrompt` for a product-specific removal
 confirmation. Set `completionUrl` and `completionAction` to offer a button
 that opens a URL after installation or configuration. The optional

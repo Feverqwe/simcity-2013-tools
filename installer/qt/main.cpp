@@ -30,7 +30,8 @@ static void logLine(const char *source, const QByteArray &message) {
 
 class Banner : public QWidget {
 public:
-    Banner(QString name, const QString &file) : title(std::move(name)) {
+    Banner(QString name, const QString &file, bool artworkHasTitle)
+        : title(std::move(name)), artworkHasTitle(artworkHasTitle) {
         QImageReader reader(file);
         const auto size = reader.size();
         if (size.width() > 1520)
@@ -46,7 +47,10 @@ protected:
         painter.fillRect(rect(), QColor("#152c3d"));
         if (!artwork.isNull()) {
             const auto scaled = artwork.size().scaled(size(), Qt::KeepAspectRatioByExpanding);
-            painter.drawImage(QRect(QPoint((width() - scaled.width()) / 2, (height() - scaled.height()) / 2), scaled), artwork);
+            const int top = artworkHasTitle ? 0 : (height() - scaled.height()) / 2;
+            painter.drawImage(QRect(QPoint((width() - scaled.width()) / 2, top), scaled), artwork);
+            if (artworkHasTitle)
+                return;
         }
         QLinearGradient fade(0, 0, width() * 0.75, 0);
         fade.setColorAt(0, QColor(13, 24, 37, 245));
@@ -62,6 +66,7 @@ protected:
 
 private:
     QString title;
+    bool artworkHasTitle;
     QImage artwork;
 };
 
@@ -498,7 +503,7 @@ public:
         outer->setSpacing(0);
         const auto artwork = config.value("artwork").toString();
         if (!artwork.isEmpty())
-            outer->addWidget(new Banner(product, assets.filePath(artwork)));
+            outer->addWidget(new Banner(product, assets.filePath(artwork), config.value("artworkHasTitle").toBool()));
         auto *layout = new QVBoxLayout;
         layout->setContentsMargins(24, 20, 24, 20);
         layout->setSpacing(10);

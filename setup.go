@@ -71,7 +71,7 @@ func setupCommand(args []string, emit func(any) error) error {
 	world := flags.Bool("world", false, "install UHD world textures")
 	cleanupFlags := make(map[string]*bool)
 	for _, part := range cleanupParts {
-		cleanupFlags[part.id] = flags.Bool(part.id, true, "include this Cleanup option")
+		cleanupFlags[part.id] = flags.Bool(part.id, part.id != "cleanup-expansion", "include this Cleanup option")
 	}
 	worldFlags := make(map[string]*bool)
 	for _, name := range worldSets {

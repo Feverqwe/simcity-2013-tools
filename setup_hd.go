@@ -184,7 +184,7 @@ func (h *setupHD) resolveInputs(ctx context.Context) error {
 		switch hash {
 		case "e00abb61558d744bf0cf67e4f9b740efafc7d031fbba37ae26d834c7736ee3d2", "7464b75be94ea4fcd218e8ba43f4e9fc3ccf7889545028c299ec2acb88cdf5de":
 			hash = "f72012d4da653957e62992fa5484252908a90a42ce42e05ee187ca6e80763ade"
-		case "012473a6a24e2846ea05e16f4cf1f1613b5e8b48cc5944da9089cd0230f9d5cb", "731bc9032aee65e5870eae42dd5fdda5f5b22d5c7aa8c8e1165379f974e6c557":
+		case "48ece4fb03e16967541f705abb33e67a80ddbf76c26537803080233f78e224a3", "543b86fe0b1f3906e6466b014d666d561e1fd9dd76d1dbbd349c5df13d646b47":
 			hash = "f72012d4da653957e62992fa5484252908a90a42ce42e05ee187ca6e80763ade"
 		case "e8973e8c5da7cf973c01ee8cb6c55470189b3a985064b4d94577801dec42d0fb", "dab582d528b05e720767db55d57582444b51b2391cc2f5cf7be618bb48f45372":
 			hash = "1e692bba6ceff73bc2243dca8486fcf65924eb983032abd2ea923f3c7b0c6547"
@@ -971,7 +971,7 @@ func (h *setupHD) planUI(ctx context.Context, enabled, present bool, prepared st
 		if err != nil {
 			return nil, err
 		}
-		root = filepath.Join(root, "interface-model-alpha-v2")
+		root = filepath.Join(root, "interface-alpha-weighted")
 		source = filepath.Join(root, uiPackage)
 		expected, err = setupFileState(source)
 		if err != nil {
