@@ -7,7 +7,7 @@ from pathlib import Path
 from struct import pack, pack_into, unpack
 from time import monotonic
 
-from PIL import Image, ImageChops
+from PIL import Image, ImageChops, ImageFilter
 
 from refpack import refpack
 from texture_cache import InferenceRequired, TextureCache, temporary_output
@@ -71,6 +71,44 @@ def extract(package, records=None, kinds=()):
             yield row, raw
 
 
+def upscale_alpha(textures, alpha, size):
+    low, high = alpha.getextrema()
+    if low == high:
+        return Image.new("L", size, low)
+
+    generated = textures.render_rgb(alpha, size).convert("L")
+    nearest = Image.Resampling.NEAREST
+    lower = alpha.filter(ImageFilter.MinFilter(3)).resize(size, nearest)
+    upper = alpha.filter(ImageFilter.MaxFilter(3)).resize(size, nearest)
+    coverage = ImageChops.darker(ImageChops.lighter(generated, lower), upper)
+    bounds = alpha.resize(size, nearest).getbbox()
+    result = Image.new("L", size)
+    result.paste(coverage.crop(bounds), bounds)
+    return result
+
+
+def pad_transparent_edges(image):
+    alpha = image.getchannel("A")
+    minimum, maximum = alpha.getextrema()
+    if minimum or not maximum:
+        return image
+
+    import numpy as np
+    from scipy.ndimage import distance_transform_edt
+
+    original = np.asarray(image)
+    transparent = original[..., 3] == 0
+    distances, nearest = distance_transform_edt(transparent, return_indices=True)
+    edge = transparent & (distances <= 4)
+    pixels = original.copy()
+    rgb = pixels[..., :3]
+    rgb[edge] = original[..., :3][tuple(nearest[:, edge])]
+    if (not np.array_equal(original[..., 3], pixels[..., 3])
+            or not np.array_equal(original[~transparent], pixels[~transparent])):
+        raise ValueError("Edge padding changed alpha or visible RGB")
+    return Image.fromarray(pixels)
+
+
 def build(args):
     data_dir = args.game / "SimCityData"
     if not data_dir.is_dir():
@@ -117,7 +155,8 @@ def build(args):
                     with Image.open(BytesIO(raw)) as original:
                         source = original.convert("RGBA")
                     size = source.width * 2, source.height * 2
-                    alpha = source.getchannel("A").resize(size, Image.Resampling.LANCZOS)
+                    source_alpha = source.getchannel("A")
+                    alpha = source_alpha.resize(size, Image.Resampling.LANCZOS)
                     digest = sha256(raw).hexdigest()
                     cache = args.cache / "InterfaceTextures" / f"{digest}.webp"
                     legacy = args.cache / digest[:24] / "illustration.webp"
@@ -133,6 +172,8 @@ def build(args):
 
                     encoded = BytesIO()
                     if key[0] == 0x2F7D0004:
+                        result.putalpha(upscale_alpha(textures, source_alpha, size))
+                        result = pad_transparent_edges(result)
                         result.save(encoded, "PNG", compress_level=3)
                     elif key[0] == 0x3F8662EA and alpha.getextrema() == (255, 255):
                         result.convert("RGB").save(encoded, "JPEG", quality=96, subsampling=0)

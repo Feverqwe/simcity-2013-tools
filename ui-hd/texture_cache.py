@@ -85,6 +85,11 @@ class TextureCache:
             image.save(temporary, image_format, **options)
 
     def render(self, source, size, alpha):
+        result = self.render_rgb(source, size)
+        result.putalpha(alpha)
+        return result
+
+    def render_rgb(self, source, size):
         rgb = source.convert("RGB")
         pixels = rgb.tobytes()
         key = sha256(ARCHIVE_SHA256.encode("ascii"))
@@ -104,7 +109,6 @@ class TextureCache:
             self.save_image(path, result, "PNG", compress_level=1)
         if result.size != size:
             result = result.resize(size, Image.Resampling.LANCZOS)
-        result.putalpha(alpha)
         return result
 
     def infer(self, pixels, size):

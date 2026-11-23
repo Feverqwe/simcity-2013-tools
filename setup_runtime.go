@@ -23,6 +23,8 @@ const pythonSHA = "0eb85c2dfccccf1b17352de4c397f69194035b7d37149eacc16f1147d93de
 const modelURL = "https://github.com/the-database/MangaJaNai/releases/download/3.0.0/IllustrationJaNai_V3detail.zip"
 const modelSHA = "27749962bc934779f867730cdb10617e3d7475313f920a7a966c56b75dbdbeda"
 const modelZIP = "IllustrationJaNai_V3detail.zip"
+const edgePaddingSciPy = "1.15.3"
+const edgePaddingMarker = "scipy-" + edgePaddingSciPy + ".ready"
 
 //go:embed ui-hd/build.py ui-hd/install-world.py ui-hd/refpack.py ui-hd/texture_cache.py ui-hd/ui-manifest.json ui-hd/world.py
 var hdSource embed.FS
@@ -44,7 +46,7 @@ func (r *setupRuntime) checkSpace(extra ...setupSpaceRequest) error {
 	return checkSetupSpace(extra...)
 }
 
-func (r *setupRuntime) pythonSpace() []setupSpaceRequest {
+func (r *setupRuntime) pythonSpace(needsInterface bool) []setupSpaceRequest {
 	folder := filepath.Join(r.dependencies, "python-3.12.10")
 	var requests []setupSpaceRequest
 	if !regularFile(filepath.Join(folder, "python.exe")) {
@@ -54,6 +56,12 @@ func (r *setupRuntime) pythonSpace() []setupSpaceRequest {
 		requests = append(requests,
 			setupSpaceRequest{folder, "image processing tools", 32 * setupMiB},
 			setupSpaceRequest{r.temp, "temporary image processing downloads", 32 * setupMiB})
+	}
+	if needsInterface && !regularFile(filepath.Join(folder, edgePaddingMarker)) {
+		requests = append(requests,
+			setupSpaceRequest{folder, "interface edge padding tools", 256 * setupMiB},
+			setupSpaceRequest{r.temp, "temporary edge padding downloads and extraction", 256 * setupMiB},
+			setupSpaceRequest{filepath.Join(r.dependencies, "pip-cache"), "edge padding download cache", 80 * setupMiB})
 	}
 	return requests
 }
@@ -107,7 +115,7 @@ func (r *setupRuntime) step(text string) {
 	_ = r.emit(setupEvent{Type: "step", Text: text})
 }
 
-func (r *setupRuntime) prepare(ctx context.Context) error {
+func (r *setupRuntime) prepare(ctx context.Context, needsInterface bool) error {
 	if r.python != "" {
 		return nil
 	}
@@ -131,19 +139,16 @@ func (r *setupRuntime) prepare(ctx context.Context) error {
 		return err
 	}
 	r.python = executable
-	marker := filepath.Join(folder, "pillow-12.0.0.ready")
-	if _, err := os.Stat(marker); errors.Is(err, os.ErrNotExist) {
-		if err := r.checkSpace(r.pythonSpace()...); err != nil {
-			return err
-		}
-		if err := r.pip(ctx, "Installing Pillow", "https://pypi.org/simple", "Pillow==12.0.0"); err != nil {
-			return err
-		}
-		if err := os.WriteFile(marker, nil, 0600); err != nil {
-			return err
-		}
-	} else if err != nil {
+	if err := r.checkSpace(r.pythonSpace(needsInterface)...); err != nil {
 		return err
+	}
+	if err := r.preparePythonPackage(ctx, "Installing Pillow", "pillow-12.0.0.ready", "Pillow==12.0.0"); err != nil {
+		return err
+	}
+	if needsInterface {
+		if err := r.preparePythonPackage(ctx, "Installing interface edge padding tools", edgePaddingMarker, "scipy=="+edgePaddingSciPy, "numpy==2.2.6"); err != nil {
+			return err
+		}
 	}
 
 	if err := os.Mkdir(r.scripts, 0700); err != nil {
@@ -166,6 +171,17 @@ func (r *setupRuntime) prepare(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+func (r *setupRuntime) preparePythonPackage(ctx context.Context, label, readyFile string, packages ...string) error {
+	marker := filepath.Join(filepath.Dir(r.python), readyFile)
+	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := r.pip(ctx, label, "https://pypi.org/simple", packages...); err != nil {
+		return err
+	}
+	return os.WriteFile(marker, nil, 0600)
 }
 
 func (r *setupRuntime) pip(ctx context.Context, label, index string, packages ...string) error {

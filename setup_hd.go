@@ -180,9 +180,11 @@ func (h *setupHD) resolveInputs(ctx context.Context) error {
 			return err
 		}
 		hash := fmt.Sprintf("%x", sha256.Sum256(content))
-		// These revisions only move staging files. Preserve earlier keys for LF and CRLF checkouts.
+		// Preserve package keys across staging changes and changes limited to Interface output.
 		switch hash {
 		case "e00abb61558d744bf0cf67e4f9b740efafc7d031fbba37ae26d834c7736ee3d2", "7464b75be94ea4fcd218e8ba43f4e9fc3ccf7889545028c299ec2acb88cdf5de":
+			hash = "f72012d4da653957e62992fa5484252908a90a42ce42e05ee187ca6e80763ade"
+		case "012473a6a24e2846ea05e16f4cf1f1613b5e8b48cc5944da9089cd0230f9d5cb", "731bc9032aee65e5870eae42dd5fdda5f5b22d5c7aa8c8e1165379f974e6c557":
 			hash = "f72012d4da653957e62992fa5484252908a90a42ce42e05ee187ca6e80763ade"
 		case "e8973e8c5da7cf973c01ee8cb6c55470189b3a985064b4d94577801dec42d0fb", "dab582d528b05e720767db55d57582444b51b2391cc2f5cf7be618bb48f45372":
 			hash = "1e692bba6ceff73bc2243dca8486fcf65924eb983032abd2ea923f3c7b0c6547"
@@ -191,6 +193,8 @@ func (h *setupHD) resolveInputs(ctx context.Context) error {
 		case "80db4e5fe044210cacbacd27b3f7d34f32f3bf369ec86719ebf188a241775a0a", "cd8201df1376e19bb3ba63b7215436f32b5456dd657abfb27c0c15c273759280":
 			hash = "2f407f2c11d6a2481811cf91709b42b9be98ee1d799ec7110ea3dffe6c4e0b5d"
 		case "1025a17abcd0bf4b9ea69352652275dd877fec296c2ca5572ead494909391eee":
+			hash = "56c6e4521313c5e59a7066e6a5f909e1a61d3415cd906a20783d74639de463fd"
+		case "60e9e8a4602204a9f8736c7a9229e88e4048e002be147ac6b7308d191515822f", "0b7a357b6e0c45db619fcd0e994322634caa2ccd9909a6cd824461683a8d2206":
 			hash = "56c6e4521313c5e59a7066e6a5f909e1a61d3415cd906a20783d74639de463fd"
 		case "f7047bc5a52b47898178dd4986fed52dfc855393e20cb287e418ce5e6cab1f3a":
 			hash = "bf2250611f571d898d46b5496f4f6c67e870238d39652dc313882e2975e017cf"
@@ -446,6 +450,7 @@ func (h *setupHD) generateBuilds(ctx context.Context, known []setupFileChange) e
 	h.runtime.scripts = filepath.Join(h.scratch, "scripts")
 	h.runtime.temp = filepath.Join(h.scratch, "runtime")
 	builds := h.builds
+	needsInterface := slices.ContainsFunc(builds, func(build setupBuild) bool { return build.component == "ui" })
 	reservations := func() []setupSpaceRequest {
 		total := gameBytes
 		var requests []setupSpaceRequest
@@ -459,10 +464,10 @@ func (h *setupHD) generateBuilds(ctx context.Context, known []setupFileChange) e
 	}
 	h.runtime.reserve = reservations
 	h.runtime.step("Checking available disk space…")
-	if err := h.stageInputs(ctx, append(reservations(), h.runtime.pythonSpace()...)); err != nil {
+	if err := h.stageInputs(ctx, append(reservations(), h.runtime.pythonSpace(needsInterface)...)); err != nil {
 		return err
 	}
-	if err := h.runtime.prepare(ctx); err != nil {
+	if err := h.runtime.prepare(ctx, needsInterface); err != nil {
 		return err
 	}
 	for len(builds) > 0 {
@@ -480,6 +485,9 @@ func (h *setupHD) generateBuilds(ctx context.Context, known []setupFileChange) e
 		var commandError *exec.ExitError
 		if errors.As(err, &commandError) && commandError.ExitCode() == 3 {
 			cacheSpace := setupSpaceRequest{filepath.Join(h.cache, upscaledTextureFolder), "upscaled image cache", build.textureBytes}
+			if build.component == "ui" {
+				cacheSpace.size *= 2 // Interface PNGs can generate separate native RGB and alpha results.
+			}
 			device, err := h.runtime.prepareInference(ctx, cacheSpace)
 			if err != nil {
 				return err
@@ -963,6 +971,7 @@ func (h *setupHD) planUI(ctx context.Context, enabled, present bool, prepared st
 		if err != nil {
 			return nil, err
 		}
+		root = filepath.Join(root, "interface-model-alpha-v2")
 		source = filepath.Join(root, uiPackage)
 		expected, err = setupFileState(source)
 		if err != nil {
