@@ -5,13 +5,15 @@ description: Run SimCity 2013 archive diagnostics, HD texture builds, and instal
 
 # SimCity 2013 WSL runner
 
-Run the helper from the repository root with Python 3.8+ and OpenSSH. Set `SC2013_WSL_RUNNER` to the Windows SSH target or configured alias. The connection uses key-based authentication and requires a known host key. Set `SC2013_WSL_SSH_KEY` to select a key and `SC2013_WSL_DISTRO` to override `Ubuntu-24.04`.
+Use the configured `runner` CLI from the repository root. Check available distributions with `runner wsl-list`. When several are registered, select one with `--distro` or set the project's distribution in the runner profile.
 
-Pass a single command as literal arguments after `--`. For pipelines or multiple steps, pass a local Bash script via `--script`. Commands start in the WSL user's home directory unless you pass `--cwd` with an existing WSL path.
+Sync source files with `runner sync wsl`. Use `runner sync wsl --dry-run` to preview the files. The default selection follows Git ignores. If you need ignored files for a check, review the selection with `--source`, `--all`, and `--dry-run` before transferring.
+
+Commands start in the WSL project workspace on the mounted `R:` volume. Use `--cwd` for a subdirectory within that workspace. For pipelines or multiple steps, use `-c` or pass a local Bash script via `--script`.
 
 ```sh
-python3 skills/simcity-2013-wsl/scripts/wsl_runner.py -- printf '%s\n' 'WSL ready'
-python3 skills/simcity-2013-wsl/scripts/wsl_runner.py --script /dev/stdin <<'BASH'
+runner wsl printf '%s\n' 'WSL ready'
+runner wsl --script - <<'BASH'
 set -eu
 pwd
 python3 --version

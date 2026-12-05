@@ -46,7 +46,7 @@ try {
         }
     }
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../assets/banner.jpg') -Destination $stage
-    foreach ($file in @('setup.json', 'THIRD-PARTY.txt')) {
+    foreach ($file in @('setup.json', 'setup.png', 'THIRD-PARTY.txt')) {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $stage
     }
     $bootstrap = Join-Path $temp 'bootstrap'
@@ -69,6 +69,10 @@ try {
         $env:GOOS = 'windows'
         $env:GOARCH = 'amd64'
         $env:CGO_ENABLED = '0'
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'setup.ico') -Destination .
+        Set-Content -LiteralPath 'setup-icon.rc' -Encoding Ascii -Value '1 ICON "setup.ico"'
+        Invoke-Checked windres.exe @('--target=pe-x86-64', '-i', 'setup-icon.rc', '-O', 'coff',
+            '-o', 'setup-icon_windows_amd64.syso')
         Invoke-Checked go @('build', '-trimpath', '-tags', 'bundled', '-ldflags', '-H windowsgui -s -w', '-o', $outputFile, '.')
     } finally { Pop-Location }
 } finally {

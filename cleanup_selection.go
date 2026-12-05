@@ -49,7 +49,12 @@ func prepareCleanup(data string, wanted, installed map[string]bool) (map[string]
 	packages := make(map[string][]byte)
 	keep := make(map[string]bool)
 	for _, part := range cleanupParts {
-		if !wanted[part.id] && !installed[part.id] {
+		selected, present := wanted[part.id], installed[part.id]
+		if part.id == "cleanup-intro" {
+			selected = selected && !wanted[offlineOption]
+			present = regularFile(filepath.Join(data, startupMod))
+		}
+		if !selected && !present {
 			continue
 		}
 		files, err := part.build(data)
@@ -58,13 +63,37 @@ func prepareCleanup(data string, wanted, installed map[string]bool) (map[string]
 		}
 		for name, content := range files {
 			packages[name] = content
-			keep[name] = wanted[part.id]
+			keep[name] = selected
 		}
 	}
 	return packages, keep, nil
 }
 
+func planGamePatches(data string, wanted, installed map[string]bool) ([]setupFileChange, error) {
+	packages, keep, err := prepareCleanup(data, wanted, installed)
+	if err != nil {
+		return nil, err
+	}
+	changes, err := planCleanupChanges(data, packages, func(name string) bool { return !keep[name] })
+	if err != nil || !wanted[offlineOption] && !installed[offlineOption] {
+		return changes, err
+	}
+	offline, err := planOfflineChanges(data, wanted[offlineOption], wanted["cleanup-intro"])
+	if err != nil {
+		return nil, err
+	}
+	native, err := planOfflineNativeChanges(data, wanted[offlineOption])
+	if err != nil {
+		return nil, err
+	}
+	changes = append(changes, offline...)
+	return append(changes, native...), nil
+}
+
 func (part cleanupPart) installed(data string) bool {
+	if part.id == "cleanup-intro" && regularFile(filepath.Join(data, offlineWithIntroMod)) {
+		return true
+	}
 	for _, name := range part.files {
 		if regularFile(filepath.Join(data, name)) {
 			return true

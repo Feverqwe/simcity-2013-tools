@@ -39,17 +39,15 @@ for its interface with the backend.
 
 ## Build on a Windows runner
 
-On a client with Python 3 and OpenSSH, set `SC2013_WSL_RUNNER` to the Windows
-SSH target or alias and `SC2013_WINDOWS_PROJECT` to the absolute Windows path
-of the existing project folder. Use a host already present in SSH known hosts
-and key-based access. You can also set these variables in the local shell file
-`build/installer/runner.env`. See `./scripts/build-installer.sh --help` for the
-optional Qt and toolchain paths. Run from the repository root.
+Use Python 3 and the configured `runner` CLI with compatible cp2 binaries on
+the client and the Windows host. The runner profile selects the host and the
+project workspace on `R:`. Set the Qt and toolchain paths in
+`project-local/installer/runner.env` or pass them on the command line.
+Run `./scripts/build-installer.sh --help` for the available options.
 
 ```sh
 ./scripts/build-installer.sh
 ```
 
-The build runs in Windows PowerShell over SSH. On success the script updates
-`build/installer/SimCity2013-Setup.exe` on the runner and downloads a verified
-copy to the same path in the local checkout.
+On success the script updates `build/installer/SimCity2013-Setup.exe` in the
+Windows workspace and saves a verified copy to the same path in the local checkout.

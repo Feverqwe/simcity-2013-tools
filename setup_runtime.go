@@ -26,7 +26,7 @@ const modelZIP = "IllustrationJaNai_V3detail.zip"
 const edgePaddingSciPy = "1.15.3"
 const edgePaddingMarker = "scipy-" + edgePaddingSciPy + ".ready"
 
-//go:embed ui-hd/build.py ui-hd/install-world.py ui-hd/refpack.py ui-hd/texture_cache.py ui-hd/ui-manifest.json ui-hd/world.py
+//go:embed ui-hd/build.py ui-hd/refpack.py ui-hd/texture_cache.py ui-hd/ui-manifest.json ui-hd/world.py
 var hdSource embed.FS
 
 type setupRuntime struct {
@@ -159,9 +159,6 @@ func (r *setupRuntime) prepare(ctx context.Context, needsInterface bool) error {
 		return err
 	}
 	for _, entry := range files {
-		if entry.Name() == "install-world.py" {
-			continue
-		}
 		data, err := hdSource.ReadFile("ui-hd/" + entry.Name())
 		if err != nil {
 			return err
@@ -231,10 +228,10 @@ func (r *setupRuntime) command(ctx context.Context, diagnostic io.Writer, args .
 	return err
 }
 
-func (r *setupRuntime) script(ctx context.Context, name string, args ...string) error {
+func (r *setupRuntime) buildTextures(ctx context.Context, args ...string) error {
 	// Isolated mode ignores PYTHONPATH. Put only the bundled scripts on sys.path.
 	const boot = "import os, runpy, sys; sys.argv = sys.argv[1:]; sys.path.insert(0, os.path.dirname(sys.argv[0])); runpy.run_path(sys.argv[0], run_name='__main__')"
-	command := exec.CommandContext(ctx, r.python, append([]string{"-I", "-X", "utf8", "-B", "-u", "-c", boot, filepath.Join(r.scripts, name)}, args...)...)
+	command := exec.CommandContext(ctx, r.python, append([]string{"-I", "-X", "utf8", "-B", "-u", "-c", boot, filepath.Join(r.scripts, "build.py")}, args...)...)
 	backgroundProcess(command)
 	var diagnostic setupOutputTail
 	command.Stderr = io.MultiWriter(os.Stderr, &diagnostic)

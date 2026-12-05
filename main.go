@@ -205,17 +205,17 @@ func run(args []string) error {
 			return err
 		}
 	}
-	packages, err := build(dataDir)
-	if err != nil {
-		return err
-	}
 	if *check {
+		packages, err := build(dataDir)
+		if err != nil {
+			return err
+		}
 		for _, name := range sortedNames(packages) {
 			fmt.Printf("%x  %s\n", sha256.Sum256(packages[name]), name)
 		}
 		return nil
 	}
-	changes, err := planCleanupChanges(dataDir, packages, func(string) bool { return *remove })
+	changes, err := planCleanupCommand(dataDir, *remove)
 	if err != nil {
 		return err
 	}
@@ -224,6 +224,22 @@ func run(args []string) error {
 	}
 	reportCleanupChanges(os.Stdout, changes)
 	return nil
+}
+
+func planCleanupCommand(dataDir string, remove bool) ([]setupFileChange, error) {
+	installed := detectComponents(dataDir)
+	if !installed[offlineOption] {
+		packages, err := build(dataDir)
+		if err != nil {
+			return nil, err
+		}
+		return planCleanupChanges(dataDir, packages, func(string) bool { return remove })
+	}
+	wanted := map[string]bool{offlineOption: true}
+	for _, part := range cleanupParts {
+		wanted[part.id] = !remove
+	}
+	return planGamePatches(dataDir, wanted, installed)
 }
 
 func main() {

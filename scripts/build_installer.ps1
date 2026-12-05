@@ -3,17 +3,29 @@ function Assert-Native([string]$Operation) {
     if ($LASTEXITCODE -ne 0) { throw "$Operation failed with exit code $LASTEXITCODE." }
 }
 
-$root = [IO.Path]::GetFullPath($config.project)
+$root = (Get-Location).Path
 $runnerBuild = Join-Path $root 'build'
 $work = Join-Path $runnerBuild 'installer'
 $run = Join-Path $work $config.id
-$sourceArchive = Join-Path $work $config.archive
+$sourceArchive = Join-Path $run 'source.tgz'
 $qt = if ($config.qtRoot) { $config.qtRoot } else { $env:QT_ROOT_DIR }
 if (!$qt) { throw 'Configure the Qt kit with --qt-root or QT_ROOT_DIR.' }
 $toolPaths = @((Join-Path $qt 'bin'), $config.mingwBin, $config.cmakeBin, $config.ccacheBin)
+foreach ($directory in ($toolPaths + @($config.moduleCache))) {
+    if (!$directory) { continue }
+    $current = [IO.Path]::GetFullPath($directory)
+    if ($current -notlike 'R:\*') { throw "Expected a path on the runner's R: volume: $directory" }
+    while ($current.Length -gt 3) {
+        $entry = Get-Item -LiteralPath $current -Force -ErrorAction SilentlyContinue
+        if ($entry -and ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Runner path contains a reparse point: $current"
+        }
+        $current = Split-Path -Path $current -Parent
+    }
+}
 $env:Path = (($toolPaths | Where-Object { $_ }) + @($env:Path)) -join ';'
 $env:GOCACHE = Join-Path $runnerBuild 'go-cache'
-if ($config.moduleCache) { $env:GOMODCACHE = $config.moduleCache }
+$env:GOMODCACHE = if ($config.moduleCache) { $config.moduleCache } else { Join-Path $runnerBuild 'go-mod-cache' }
 if ($config.ccacheBin) {
     $env:CMAKE_CXX_COMPILER_LAUNCHER = 'ccache'
     $env:CCACHE_COMPILERCHECK = 'content'
@@ -29,12 +41,16 @@ try {
     [IO.Directory]::CreateDirectory($temp) | Out-Null
     $env:TEMP = $temp
     $env:TMP = $temp
+    $env:TMPDIR = $temp
+    $env:GOTMPDIR = $temp
     if ((Get-FileHash -Algorithm SHA256 -LiteralPath $sourceArchive).Hash -ine $config.sourceHash) {
         throw 'The transferred source archive checksum did not match.'
     }
-    tar.exe -xf $sourceArchive -C $run
+    $source = Join-Path $run 'source'
+    [IO.Directory]::CreateDirectory($source) | Out-Null
+    tar.exe -xf $sourceArchive -C $source
     Assert-Native 'Source extraction'
-    Set-Location -LiteralPath $run
+    Set-Location -LiteralPath $source
     go vet ./...
     Assert-Native 'Backend source check'
     Push-Location installer
@@ -62,7 +78,7 @@ try {
         throw 'The packaged installer did not contain the verified banner and JPEG plugin.'
     }
     $hash = (Get-FileHash -LiteralPath $setup).Hash.ToLowerInvariant()
-    $target = Join-Path $root $name
+    $target = Join-Path $work $name
     $staged = Join-Path $run 'publish.exe'
     Copy-Item -LiteralPath $setup -Destination $staged
     if (Test-Path -LiteralPath $target) {
@@ -72,8 +88,8 @@ try {
     }
     if ((Get-FileHash -LiteralPath $target).Hash -ine $hash) { throw 'Published installer checksum did not match.' }
     [IO.File]::WriteAllText((Join-Path $run 'setup.sha256'), $hash)
-    Write-Host $target
-    Write-Host "SHA256 $hash"
+    Write-Output $target
+    Write-Output "SHA256 $hash"
 } finally {
     Set-Location -LiteralPath $root
     $lock.Dispose()

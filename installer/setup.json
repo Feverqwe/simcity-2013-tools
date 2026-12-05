@@ -1,5 +1,6 @@
 {
   "product": "SimCity 2013 Tools",
+  "icon": "setup.png",
   "artwork": "banner.jpg",
   "artworkHasTitle": true,
   "projectUrl": "https://github.com/Feverqwe/simcity-2013-tools",
@@ -33,6 +34,11 @@
     "setup"
   ],
   "options": [
+    {
+      "id": "offline",
+      "label": "Offline mode (preview)",
+      "default": false
+    },
     {
       "id": "cleanup",
       "label": "SimCity Cleanup",

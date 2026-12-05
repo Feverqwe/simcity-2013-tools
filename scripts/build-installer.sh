@@ -2,9 +2,13 @@
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
-if [ -f build/installer/runner.env ]; then
+runner_env=./project-local/installer/runner.env
+if [ ! -f "$runner_env" ]; then
+    runner_env=./build/installer/runner.env
+fi
+if [ -f "$runner_env" ]; then
     set -a
-    . ./build/installer/runner.env
+    . "$runner_env"
     set +a
 fi
 exec python3 scripts/build_installer.py "$@"

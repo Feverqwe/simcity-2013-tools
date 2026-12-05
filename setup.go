@@ -67,6 +67,7 @@ func setupCommand(args []string, emit func(any) error) error {
 	uiBuild := flags.String("ui-build", "", "folder with the prepared UHD interface package")
 	worldBuild := flags.String("world-build", "", "folder with the prepared UHD World build")
 	cleanup := flags.Bool("cleanup", true, "install SimCity Cleanup")
+	offline := flags.Bool(offlineOption, false, "install the experimental binary and Single Player startup patches")
 	ui := flags.Bool("ui", false, "install UHD interface textures")
 	world := flags.Bool("world", false, "install UHD world textures")
 	cleanupFlags := make(map[string]*bool)
@@ -84,13 +85,6 @@ func setupCommand(args []string, emit func(any) error) error {
 	if flags.NArg() != 0 {
 		return fmt.Errorf("unexpected argument %q", flags.Arg(0))
 	}
-	explicitWorldSets := false
-	flags.Visit(func(f *flag.Flag) {
-		name, prefixed := strings.CutPrefix(f.Name, "world-")
-		if prefixed && worldFlags[name] != nil {
-			explicitWorldSets = true
-		}
-	})
 	if command == "inspect" && *game == "" {
 		*game = findGame()
 		if *game == "" {
@@ -148,13 +142,16 @@ func setupCommand(args []string, emit func(any) error) error {
 		return report()
 	}
 	if command == "remove" {
-		*cleanup, *ui, *world = false, false, false
+		*cleanup, *offline, *ui, *world = false, false, false, false
 	}
 	wantedCleanup := make(map[string]bool)
 	for name, selected := range cleanupFlags {
 		if *cleanup && *selected {
 			wantedCleanup[name] = true
 		}
+	}
+	if *offline {
+		wantedCleanup[offlineOption] = true
 	}
 	wantedWorld := make(map[string]bool)
 	for name, selected := range worldFlags {
@@ -174,20 +171,19 @@ func setupCommand(args []string, emit func(any) error) error {
 
 	_ = emit(setupEvent{Type: "overall", Total: 2})
 	var cleanupChanges []setupFileChange
-	if len(wantedCleanup) > 0 || installed["cleanup"] {
+	if len(wantedCleanup) > 0 || installed["cleanup"] || installed[offlineOption] {
 		_ = emit(setupEvent{Type: "step", Text: "Preparing SimCity Cleanup…"})
-		packages, keep, err := prepareCleanup(data, wantedCleanup, installed)
+		cleanupChanges, err = planGamePatches(data, wantedCleanup, installed)
 		if err != nil {
-			return setupFieldError{"game", fmt.Errorf("Check the game archives for the selected Cleanup options. Hiding Cities of Tomorrow buildings requires the expansion.\n\n%w", err)}
-		}
-		cleanupChanges, err = planCleanupChanges(data, packages, func(name string) bool { return !keep[name] })
-		if err != nil {
-			return err
+			return setupFieldError{"game", fmt.Errorf("Check the game archives for the selected game patches.\n\n%w", err)}
 		}
 	}
 	var changes []setupFileChange
-	if *ui || len(wantedWorld) > 0 || installed["ui"] || installed["world"] || regularFile(filepath.Join(data, worldReceiptName)) {
+	if *ui || len(wantedWorld) > 0 || installed["ui"] || installed["world"] {
 		for _, field := range []struct{ id, path string }{{"ui-build", *uiBuild}, {"world-build", *worldBuild}} {
+			if field.id == "ui-build" && !*ui || field.id == "world-build" && len(wantedWorld) == 0 {
+				continue
+			}
 			if field.path != "" && (!filepath.IsAbs(field.path) || insideGame(gamePath, field.path)) {
 				return setupFieldError{field.id, errors.New("Choose an absolute build folder outside the game installation.")}
 			}
@@ -197,7 +193,7 @@ func setupCommand(args []string, emit func(any) error) error {
 		defer hd.closeCache()
 		plans := []func() ([]setupFileChange, error){
 			func() ([]setupFileChange, error) {
-				return hd.planWorld(ctx, wantedWorld, installed, *worldBuild, explicitWorldSets)
+				return hd.planWorld(ctx, wantedWorld, *worldBuild)
 			},
 			func() ([]setupFileChange, error) {
 				return hd.planUI(ctx, *ui, installed["ui"], *uiBuild)

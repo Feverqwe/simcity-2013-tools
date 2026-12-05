@@ -73,8 +73,12 @@ func setupTarget(data, name string) (string, error) {
 	if name != filepath.ToSlash(filepath.Clean(filepath.FromSlash(name))) || !filepath.IsLocal(name) || !setupManagedFile(name) {
 		return "", fmt.Errorf("unexpected path in setup transaction: %q", name)
 	}
-	target := filepath.Join(data, filepath.FromSlash(name))
-	for dir := filepath.Dir(target); dir != data; dir = filepath.Dir(dir) {
+	root := filepath.Clean(data)
+	if name == offlineRenderer || name == offlineRendererBackup {
+		root = filepath.Dir(root)
+	}
+	target := filepath.Join(root, filepath.FromSlash(name))
+	for dir := filepath.Dir(target); dir != root; dir = filepath.Dir(dir) {
 		info, err := os.Lstat(dir)
 		if err != nil {
 			return "", err
@@ -88,7 +92,7 @@ func setupTarget(data, name string) (string, error) {
 
 func setupManagedFile(name string) bool {
 	switch name {
-	case uiPackage, uiReceiptName, worldReceiptName:
+	case uiPackage, uiReceiptName, worldReceiptName, offlineMod, offlineWithIntroMod, offlineReceiptName, offlineRenderer, offlineRendererBackup:
 		return true
 	}
 	for _, file := range worldPackages {

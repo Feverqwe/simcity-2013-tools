@@ -10,11 +10,15 @@ Setup detects a registered EA app installation. If needed, select the game folde
 
 Open **Advanced options** to choose Cleanup, interface and world texture components or a different cache folder. Hiding Cities of Tomorrow content is optional and starts unchecked. Setup downloads the tools and model as needed and keeps the texture cache next to the EXE by default. The first world texture build can take several hours.
 
+**Offline mode (preview)** starts Single Player with a local profile and blocks external game connections. The EA app still handles launch and licensing. Keep your EA app sign-in saved and choose **Play offline** before launching SimCity. If the EA app prompts you to sign in, reconnect first. [EA app offline mode](https://help.ea.com/en/articles/platforms/play-games-offline-ea-app/)
+
+Clear **Offline mode (preview)** in Setup and choose **Apply changes** to restore the original game files and startup behavior.
+
 Setup checks available space for the game files and texture cache before preparing a build. If a download temporarily fails, choose **Retry** in the progress window to retry that download and reuse the files already prepared.
 
 To reuse textures on another PC, select **More actions → Export textures** and save the groups you want to a ZIP. **Original upscaled PNGs** can be reused when building interface or world textures. In the other copy of Setup, select **More actions → Import textures** before installing. Setup adds missing images to the selected cache and uses your local game files to build the mod packages.
 
-Reopen Setup to change your selection. Clear an installed option and choose **Apply changes** to remove it. To remove all components installed by Setup, choose **More actions → Remove mod…**. If Setup closes while applying changes, reopen it with the game closed to restore the previous installation. To remove a manually installed world mod, follow the [manual uninstall guide](ui-hd/README.md#install-and-remove-the-world-mod) using the original build folder.
+Reopen Setup to change your selection. Clear an installed option and choose **Apply changes** to remove it. To remove all components installed by Setup, choose **More actions → Remove mod…**. Removal works offline and keeps the texture cache. If Setup closes while applying changes, reopen it with the game closed to recover the previous installation.
 
 ## SimCity Cleanup
 

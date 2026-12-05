@@ -135,18 +135,25 @@ func regularFile(path string) bool {
 }
 
 func detectComponents(data string) map[string]bool {
-	options := map[string]bool{"cleanup": false, "world": false, "ui": regularFile(filepath.Join(data, uiPackage))}
+	_, uiReceiptErr := os.Lstat(filepath.Join(data, uiReceiptName))
+	options := map[string]bool{"cleanup": false, "ui": !errors.Is(uiReceiptErr, os.ErrNotExist)}
+	offlinePackageName, _, offlineReceiptErr := readOfflineReceipt(filepath.Join(data, offlineReceiptName))
+	options[offlineOption] = !errors.Is(offlineReceiptErr, os.ErrNotExist) ||
+		regularFile(filepath.Join(data, offlineMod)) || regularFile(filepath.Join(data, offlineWithIntroMod)) ||
+		offlineNativePresent(data)
 	for _, part := range cleanupParts {
 		options[part.id] = part.installed(data)
+		if part.id == "cleanup-intro" && offlinePackageName == offlineWithIntroMod {
+			options[part.id] = true
+		}
 		options["cleanup"] = options["cleanup"] || options[part.id]
 	}
-	for name, file := range worldPackages {
-		options["world-"+name] = regularFile(filepath.Join(data, file))
-		options["world"] = options["world"] || options["world-"+name]
+	receipt, err := readWorldReceipt(filepath.Join(data, worldReceiptName))
+	options["world"] = !errors.Is(err, os.ErrNotExist)
+	for name := range worldPackages {
+		options["world-"+name] = err == nil && receipt.Overlays[name] != ""
 	}
-	backups, _ := filepath.Glob(filepath.Join(data, "*"+worldBackup))
-	options["world-conflicts"] = len(backups) != 0
-	options["world"] = options["world"] || options["world-conflicts"]
+	options["world-conflicts"] = err == nil && len(receipt.Archives) != 0
 	return options
 }
 
@@ -164,17 +171,16 @@ func (h *setupHD) resolveInputs(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	installed, err := readWorldReceipt(filepath.Join(h.data, worldReceiptName))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	files, err := hdSource.ReadDir("ui-hd")
 	if err != nil {
 		return err
 	}
 	digest := sha256.New()
 	for _, entry := range files {
-		if entry.Name() == "install-world.py" {
-			// Keep existing package-cache keys. The standalone installer cannot change build output.
-			fmt.Fprintln(digest, "install-world.py 438ae4a23523f1386c709576c3dcb705d0f1b39b1fe2850e11f603dae3e0fead")
-			continue
-		}
 		content, err := hdSource.ReadFile("ui-hd/" + entry.Name())
 		if err != nil {
 			return err
@@ -210,7 +216,8 @@ func (h *setupHD) resolveInputs(ctx context.Context) error {
 			continue
 		}
 		original := filepath.Join(h.data, name)
-		if regularFile(original + worldBackup) {
+		archive, owned := installed.Archives[name]
+		if owned && regularFile(original+worldBackup) {
 			original += worldBackup
 		}
 		info, err := os.Stat(original)
@@ -220,6 +227,9 @@ func (h *setupHD) resolveInputs(ctx context.Context) error {
 		hash, err := setupHash(original)
 		if err != nil {
 			return err
+		}
+		if owned && hash != archive.Original {
+			return fmt.Errorf("unexpected archive SHA-256: %s. Restore the original game archive or its backup and retry", original)
 		}
 		h.archives = append(h.archives, sourceArchive{name, original, hash, uint64(info.Size())})
 		fmt.Fprintf(digest, "%s %s\n", name, hash)
@@ -564,7 +574,7 @@ func (h *setupHD) runBuild(ctx context.Context, build setupBuild, options ...str
 		args = append(args, "--sets")
 		args = append(args, build.sets...)
 	}
-	return h.runtime.script(ctx, "build.py", append(args, options...)...)
+	return h.runtime.buildTextures(ctx, append(args, options...)...)
 }
 
 func removeSetupBuildWork(path string) {
@@ -706,53 +716,18 @@ func (states worldFileStates) read(path string) (string, error) {
 	return hash, err
 }
 
-func (h *setupHD) planWorld(ctx context.Context, wanted, installed map[string]bool, prepared string, explicitSets bool) ([]setupFileChange, error) {
+func (h *setupHD) planWorld(ctx context.Context, wanted map[string]bool, prepared string) ([]setupFileChange, error) {
 	receipt := filepath.Join(h.data, worldReceiptName)
-	old, err := readWorldReceipt(receipt)
-	registered := err == nil
-	if !registered && !errors.Is(err, os.ErrNotExist) {
+	before, err := setupFileState(receipt)
+	if err != nil {
 		return nil, err
 	}
-	if prepared != "" && (len(wanted) > 0 || !registered && installed["world"]) {
-		if err := h.lockPreparedBuild(prepared); err != nil {
-			return nil, err
-		}
+	old, err := readWorldReceipt(receipt)
+	if err != nil && (before != "" || !errors.Is(err, os.ErrNotExist)) {
+		return nil, fmt.Errorf("%w. Restore the Setup installation record from a backup before retrying", err)
 	}
-
-	if !registered && installed["world"] {
-		if prepared == "" {
-			if len(wanted) > 0 && (!explicitSets || slices.Equal(slices.Sorted(maps.Keys(wanted)), installedWorldSets(installed))) {
-				return nil, nil
-			}
-			return nil, setupFieldError{"world-build", errors.New("To change a manually installed world mod, use install-world.py with the original build folder.")}
-		}
-		manifest, err := readPreparedWorldReceipt(prepared)
-		if err != nil {
-			return nil, err
-		}
-		present := make(map[string]bool)
-		for _, name := range installedWorldSets(installed) {
-			present[name] = true
-		}
-		old = manifest.selectSets(present, true)
-		if len(old.sets()) != len(present) {
-			return nil, setupFieldError{"world-build", errors.New("The supplied build does not cover all installed world texture sets.")}
-		}
-	}
-
 	desired := old.selectSets(wanted, true)
 	removed := old.selectSets(wanted, false)
-	if registered {
-		owned := make(map[string]bool)
-		for _, name := range old.sets() {
-			owned[name] = true
-		}
-		for _, name := range installedWorldSets(installed) {
-			if !owned[name] && !wanted[name] {
-				return nil, errors.New("A world texture set was installed manually. Use install-world.py with its original build folder to remove it.")
-			}
-		}
-	}
 	states := make(worldFileStates)
 	removeFiles, err := states.planWorldFiles(h.data, removed, false)
 	if err != nil {
@@ -764,6 +739,9 @@ func (h *setupHD) planWorld(ctx context.Context, wanted, installed map[string]bo
 	}
 	var build worldBuildPlan
 	if len(wanted) > 0 && (prepared != "" || len(desired.sets()) != len(wanted) || len(repairs) > 0) {
+		if err := checkWorldInstallTargets(h.data, wanted, old); err != nil {
+			return nil, err
+		}
 		plan := func(manifest worldReceipt) (worldBuildPlan, error) {
 			incoming := manifest.selectSets(wanted, true)
 			if len(incoming.sets()) == 0 {
@@ -786,6 +764,9 @@ func (h *setupHD) planWorld(ctx context.Context, wanted, installed map[string]bo
 				return nil, err
 			}
 		} else {
+			if err := h.lockPreparedBuild(prepared); err != nil {
+				return nil, err
+			}
 			manifest, err := readPreparedWorldReceipt(prepared)
 			if err != nil {
 				return nil, err
@@ -808,10 +789,6 @@ func (h *setupHD) planWorld(ctx context.Context, wanted, installed map[string]bo
 	if len(removed.sets()) == 0 && build.folder == "" {
 		return changes, nil
 	}
-	before, err := setupFileState(receipt)
-	if err != nil {
-		return nil, err
-	}
 	if len(desired.sets()) == 0 {
 		if before != "" {
 			changes = append(changes, setupRemoval(worldReceiptName, before))
@@ -829,7 +806,42 @@ func (h *setupHD) planWorld(ctx context.Context, wanted, installed map[string]bo
 	return changes, nil
 }
 
-// Match the manual World installer's accepted original, patched and repaired archive states.
+func checkWorldInstallTargets(data string, wanted map[string]bool, owned worldReceipt) error {
+	for _, set := range slices.Sorted(maps.Keys(worldPackages)) {
+		if !wanted[set] || owned.Overlays[set] != "" {
+			continue
+		}
+		path := filepath.Join(data, worldPackages[set])
+		if err := checkUnownedPackage(path); err != nil {
+			return err
+		}
+	}
+	if wanted["conflicts"] {
+		entries, err := os.ReadDir(data)
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			name, isBackup := strings.CutSuffix(entry.Name(), worldBackup)
+			if isBackup && worldArchiveName(name) && owned.Archives[name].Original == "" {
+				return fmt.Errorf("Setup found an archive backup it does not own: %s. Restore the game archives and move this backup out of the game folder, or select a different game folder", filepath.Join(data, entry.Name()))
+			}
+		}
+	}
+	return nil
+}
+
+func checkUnownedPackage(path string) error {
+	_, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return fmt.Errorf("Setup found a package it does not own: %s. Move the package out of the game folder or select a different game folder", path)
+}
+
 func (states worldFileStates) planWorldFiles(data string, manifest worldReceipt, install bool) ([]setupFileChange, error) {
 	var changes []setupFileChange
 	for _, name := range slices.Sorted(maps.Keys(manifest.Archives)) {
@@ -845,11 +857,14 @@ func (states worldFileStates) planWorldFiles(data string, manifest worldReceipt,
 		if err != nil {
 			return nil, err
 		}
-		if current != hashes.Original && current != hashes.Patched {
-			return nil, fmt.Errorf("unexpected archive SHA-256: %s", target)
+		if current != hashes.Original && current != hashes.Patched && (install || current != "" || saved != hashes.Original) {
+			return nil, fmt.Errorf("unexpected archive SHA-256: %s. Restore the original game archives with Repair in the EA app and retry", target)
 		}
-		if (saved != "" && saved != hashes.Original) || (saved == "" && current == hashes.Patched) {
-			return nil, fmt.Errorf("unexpected or missing original backup: %s", backup)
+		if saved != "" && saved != hashes.Original {
+			return nil, fmt.Errorf("Setup could not verify the original archive backup: %s. Restore a verified copy of this backup, or use Repair in the EA app and then move the damaged backup out of the game folder before retrying", backup)
+		}
+		if saved == "" && current == hashes.Patched {
+			return nil, fmt.Errorf("Setup could not find the original archive backup: %s. Restore the backup or use Repair in the EA app and retry", backup)
 		}
 		if install && current == hashes.Original {
 			if saved == "" {
@@ -858,7 +873,7 @@ func (states worldFileStates) planWorldFiles(data string, manifest worldReceipt,
 			changes = append(changes, setupSourceChange(name, current, hashes.Patched, "", false))
 		}
 		if !install && saved != "" {
-			if current == hashes.Patched {
+			if current != hashes.Original {
 				changes = append(changes, setupSourceChange(name, current, hashes.Original, backup, true))
 			}
 			changes = append(changes, setupRemoval(backupName, saved))
@@ -874,7 +889,7 @@ func (states worldFileStates) planWorldFiles(data string, manifest worldReceipt,
 		}
 		switch {
 		case have != "" && have != want:
-			return nil, fmt.Errorf("unexpected overlay SHA-256: %s", path)
+			return nil, fmt.Errorf("unexpected overlay SHA-256: %s. Restore the verified package, or move the changed package out of the game folder before retrying", path)
 		case have != "" && !install:
 			changes = append(changes, setupRemoval(name, have))
 		case have == "" && install:
@@ -882,16 +897,6 @@ func (states worldFileStates) planWorldFiles(data string, manifest worldReceipt,
 		}
 	}
 	return changes, nil
-}
-
-func installedWorldSets(installed map[string]bool) []string {
-	var names []string
-	for _, name := range worldSets {
-		if installed["world-"+name] {
-			names = append(names, name)
-		}
-	}
-	return names
 }
 
 func verifyInterface(path string) error {
@@ -932,6 +937,11 @@ func (h *setupHD) planUI(ctx context.Context, enabled, present bool, prepared st
 	if !enabled && !present {
 		return nil, nil
 	}
+	if !present {
+		if err := checkUnownedPackage(target); err != nil {
+			return nil, err
+		}
+	}
 	current, err := setupFileState(target)
 	if err != nil {
 		return nil, err
@@ -941,25 +951,25 @@ func (h *setupHD) planUI(ctx context.Context, enabled, present bool, prepared st
 		return nil, err
 	}
 	if present {
-		if beforeReceipt != "" {
-			expected, err := os.ReadFile(receipt)
-			if err != nil {
-				return nil, err
-			}
-			if strings.TrimSpace(string(expected)) != current {
-				return nil, fmt.Errorf("the installed interface package differs from its receipt: %s", target)
-			}
-		} else if err := verifyInterface(target); err != nil {
+		content, err := os.ReadFile(receipt)
+		if err != nil {
 			return nil, err
 		}
+		expected := strings.TrimSpace(string(content))
+		if !validSetupHash(expected) {
+			return nil, fmt.Errorf("invalid Setup interface receipt: %s. Restore the installation record from a backup before retrying", receipt)
+		}
+		if current != "" && expected != current {
+			return nil, fmt.Errorf("the installed interface package differs from its receipt: %s. Restore the verified package, or move the changed package out of the game folder before retrying", target)
+		}
 	}
-	if enabled && present && prepared == "" {
+	if enabled && current != "" && prepared == "" {
 		return nil, nil
 	}
 	if !enabled {
-		changes := []setupFileChange{setupRemoval(uiPackage, current)}
-		if beforeReceipt != "" {
-			changes = append(changes, setupRemoval(uiReceiptName, beforeReceipt))
+		changes := []setupFileChange{setupRemoval(uiReceiptName, beforeReceipt)}
+		if current != "" {
+			changes = append(changes, setupRemoval(uiPackage, current))
 		}
 		return changes, nil
 	}
@@ -1011,11 +1021,11 @@ func (h *setupHD) planUI(ctx context.Context, enabled, present bool, prepared st
 			return nil, setupFieldError{"ui-build", err}
 		}
 	}
-	if present && current != expected {
+	if current != "" && current != expected {
 		return nil, fmt.Errorf("The prepared interface package at \"%s\" differs from the installed package at \"%s\". Remove the installed interface component before replacing it.", source, target)
 	}
 	var changes []setupFileChange
-	if !present {
+	if current == "" {
 		changes = append(changes, setupSourceChange(uiPackage, "", expected, source, false))
 	}
 	record := setupBytesChange(uiReceiptName, beforeReceipt, []byte(expected+"\n"))
